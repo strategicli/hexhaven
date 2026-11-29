@@ -44,11 +44,22 @@ Scripts:
 | `HEXHAVEN_PASSPHRASE` | both | unset (no gate) |
 | `HEXHAVEN_PORT`, `HEXHAVEN_HOST` | local | `8100`, `127.0.0.1` |
 | `HEXHAVEN_DB` | local | `data/hexhaven.db` |
+| `SESSION_SECRET` | both | unset (everyone plays as a guest) |
+| `RESULTS_SECRET` | both | unset (no results reported) |
+
+## Collins Games
+Hexhaven is listed on [collinsgames.com](https://collinsgames.com) and served at
+catan.collinsgames.com. Both settings are optional; see `server/family.ts`.
+- With `SESSION_SECRET` (the hub's), anyone signed in to collinsgames.com plays under their
+  family account and gets their seat back on any device. Guests still join with a typed name.
+- With `RESULTS_SECRET` (the hub's), a won game is posted to the hub's family board (family
+  seats only), and an undo that removes the win takes it back off.
 
 ## API (for scripts)
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/api/health` | |
+| GET | `/api/family` | `{enabled, hub, person}`: who is signed in to collinsgames.com (`person` is null for guests) |
 | POST | `/api/rooms` | `{name, playerName}` → `{code, token, seat}` |
 | POST | `/api/rooms/:code/join` | `{playerName, seat?}` → `{token, seat}` |
 | GET | `/api/rooms/:code` | room view, plus `me` when `x-seat-token` is sent |

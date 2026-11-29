@@ -20,6 +20,8 @@ export interface SeatRow {
   color: string;
   token: string | null; // null = unclaimed (e.g. after import)
   admin: number;
+  /** collinsgames.com family account on this seat; null for guests. */
+  person?: number | null;
 }
 
 export interface EventRow {
@@ -56,7 +58,7 @@ export interface Store {
   /** False if that seat number was taken concurrently. */
   addSeat(code: string, seat: SeatRow): Promise<boolean>;
   /** False unless the seat existed and was unclaimed. */
-  claimSeat(code: string, seat: number, token: string, name: string): Promise<boolean>;
+  claimSeat(code: string, seat: number, token: string, name: string, person?: number | null): Promise<boolean>;
   setAdmin(code: string, seat: number, admin: boolean): Promise<void>;
   /**
    * Atomically mark `revert` seqs reverted and insert `rows`.

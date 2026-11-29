@@ -20,6 +20,7 @@ import {
   type HouseRules,
 } from '../engine/index.ts';
 import type { ChatRow, EventRow, SeatRow, Store } from './store.ts';
+import { resultFor, type FamilyMember, type ResultsSink } from './family.ts';
 
 export const MAX_SEATS = 4;
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -75,8 +76,11 @@ export class Rooms {
   store: Store;
   cache = new Map<string, Loaded>();
 
-  constructor(store: Store) {
+  results?: ResultsSink;
+
+  constructor(store: Store, results?: ResultsSink) {
     this.store = store;
+    this.results = results;
   }
 
   // ---- loading ----
@@ -138,34 +142,39 @@ export class Rooms {
     return [...randomBytes(5)].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
   }
 
-  async create(name: string, playerName: string, rules: Partial<HouseRules> = {}) {
+  /** `family` (a signed-in collinsgames.com account) overrides the typed name. */
+  async create(name: string, playerName: string, rules: Partial<HouseRules> = {}, family: FamilyMember | null = null) {
     const tok = token();
+    if (family) playerName = family.name;
     for (let i = 0; i < RETRIES; i++) {
       const code = this.newCode();
       const ok = await this.store.createRoom(
         { code, name: clean(name, 40) || 'Game night', created: Date.now(), rules: JSON.stringify(rules) },
-        { seat: 0, name: clean(playerName, 24) || 'Host', color: SEAT_COLORS[0], token: tok, admin: 1 },
+        { seat: 0, name: clean(playerName, 24) || 'Host', color: SEAT_COLORS[0], token: tok, admin: 1, person: family?.id ?? null },
       );
       if (ok) return { code, token: tok, seat: 0 };
     }
     throw new HttpError(500, 'Could not allocate a room code');
   }
 
-  async join(code: string, playerName: string, seat?: number): Promise<{ token: string; seat: number }> {
-    const name = clean(playerName, 24);
+  async join(code: string, playerName: string, seat?: number, family: FamilyMember | null = null): Promise<{ token: string; seat: number }> {
+    const name = clean(family ? family.name : playerName, 24);
     if (!name) throw new HttpError(400, 'Name required');
     const tok = token();
     return this.withRetry(code, async (r) => {
+      // A family member already seated here (say, on another device) gets their seat back.
+      const mine = family ? r.seats.find((s) => s.person === family.id && s.token) : undefined;
+      if (mine) return { token: mine.token!, seat: mine.seat };
       if (seat !== undefined) {
         // Claim an existing unclaimed seat (imported games, re-issued seats).
-        if (!(await this.store.claimSeat(r.code, seat, tok, name))) throw new HttpError(409, 'Seat is not available');
+        if (!(await this.store.claimSeat(r.code, seat, tok, name, family?.id ?? null))) throw new HttpError(409, 'Seat is not available');
         return { token: tok, seat };
       }
       if (r.state) throw new HttpError(409, 'Game already started; ask the admin for a seat');
       if (r.seats.length >= MAX_SEATS) throw new HttpError(409, 'Room is full');
       if (r.seats.some((s) => s.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, 'Name already taken');
       const next = r.seats.length;
-      const ok = await this.store.addSeat(r.code, { seat: next, name, color: SEAT_COLORS[next], token: tok, admin: 0 });
+      const ok = await this.store.addSeat(r.code, { seat: next, name, color: SEAT_COLORS[next], token: tok, admin: 0, person: family?.id ?? null });
       return ok ? { token: tok, seat: next } : CONFLICT;
     });
   }
@@ -209,6 +218,7 @@ export class Rooms {
       if (!res.ok) throw new HttpError(422, res.error);
       return this.append(r, `${actor.kind}:${me.seat}`, res.events);
     });
+    await this.report(code, false);
   }
 
   /** Revert the last `count` active game events (never the gameCreated event). */
@@ -221,6 +231,22 @@ export class Rooms {
       if (!active.length) throw new HttpError(409, 'Nothing to undo');
       return this.append(r, `admin:${me.seat}`, [{ type: 'meta.undo', seqs: targets }], targets);
     });
+    await this.report(code, true);
+  }
+
+  /**
+   * Tell collinsgames.com about a win (family seats only). After an undo that
+   * leaves no winner, take it back off the board. Awaited, because a serverless
+   * function may be frozen as soon as the response is sent.
+   */
+  private async report(code: string, afterUndo: boolean): Promise<void> {
+    if (!this.results) return;
+    const r = await this.load(code);
+    if (!r.seats.some((s) => typeof s.person === 'number')) return;
+    const matchId = `hexhaven:${r.code}`;
+    const players = resultFor(r.state, r.seats);
+    if (players) await this.results.record(matchId, players, { room: r.code, turns: r.state?.turn ?? 0 });
+    else if (afterUndo) await this.results.withdraw(matchId);
   }
 
   async postChat(code: string, tok: string, text: string): Promise<ChatRow> {

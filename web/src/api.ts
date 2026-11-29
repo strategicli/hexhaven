@@ -26,7 +26,14 @@ export async function call<T = any>(method: string, path: string, body?: unknown
   return data;
 }
 
+export interface Family {
+  enabled: boolean;
+  hub: string;
+  person: { id: number; name: string } | null;
+}
+
 export const api = {
+  family: () => call<Family>('GET', '/api/family'),
   create: (name: string, playerName: string) => call<{ code: string; token: string }>('POST', '/api/rooms', { name, playerName }),
   join: (code: string, playerName: string, seat?: number) =>
     call<{ token: string; seat: number }>('POST', `/api/rooms/${code}/join`, { playerName, seat }),

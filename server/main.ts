@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { createApp } from './app.ts';
 import type { Store } from './store.ts';
+import { HubResults } from './family.ts';
 
 const port = Number(process.env.HEXHAVEN_PORT ?? 8100);
 const host = process.env.HEXHAVEN_HOST ?? '127.0.0.1';
@@ -21,7 +22,13 @@ if (process.env.DATABASE_URL) {
   store = new SqliteStore(where);
 }
 
-const { handler } = createApp({ store, staticDir, passphrase: process.env.HEXHAVEN_PASSPHRASE || undefined });
+const { handler } = createApp({
+  store,
+  staticDir,
+  passphrase: process.env.HEXHAVEN_PASSPHRASE || undefined,
+  familySecret: process.env.SESSION_SECRET || undefined,
+  results: process.env.RESULTS_SECRET ? new HubResults(process.env.RESULTS_SECRET) : undefined,
+});
 const server = createServer(handler);
 server.listen(port, host, () => console.log(`Hexhaven listening on http://${host}:${port} (db: ${where})`));
 

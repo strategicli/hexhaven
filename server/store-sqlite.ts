@@ -40,6 +40,8 @@ export class SqliteStore implements Store {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     this.db.exec(SCHEMA);
+    const cols = this.db.prepare('PRAGMA table_info(seats)').all() as { name: string }[];
+    if (!cols.some((c) => c.name === 'person')) this.db.exec('ALTER TABLE seats ADD COLUMN person INTEGER');
   }
 
   private tx<T>(fn: () => T): T {
@@ -59,8 +61,8 @@ export class SqliteStore implements Store {
   }
 
   private insertSeat(code: string, s: SeatRow) {
-    this.db.prepare('INSERT INTO seats (room, seat, name, color, token, admin) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(code, s.seat, s.name, s.color, s.token, s.admin);
+    this.db.prepare('INSERT INTO seats (room, seat, name, color, token, admin, person) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(code, s.seat, s.name, s.color, s.token, s.admin, s.person ?? null);
   }
 
   async getRoom(code: string) {
@@ -73,7 +75,7 @@ export class SqliteStore implements Store {
   }
 
   async seats(code: string) {
-    return this.db.prepare('SELECT seat, name, color, token, admin FROM seats WHERE room = ? ORDER BY seat').all(code) as unknown as SeatRow[];
+    return this.db.prepare('SELECT seat, name, color, token, admin, person FROM seats WHERE room = ? ORDER BY seat').all(code) as unknown as SeatRow[];
   }
 
   async events(code: string) {
@@ -110,9 +112,9 @@ export class SqliteStore implements Store {
     }
   }
 
-  async claimSeat(code: string, seat: number, token: string, name: string) {
+  async claimSeat(code: string, seat: number, token: string, name: string, person: number | null = null) {
     return this.tx(() => {
-      const n = Number(this.db.prepare('UPDATE seats SET token = ?, name = ? WHERE room = ? AND seat = ? AND token IS NULL').run(token, name, code, seat).changes);
+      const n = Number(this.db.prepare('UPDATE seats SET token = ?, name = ?, person = ? WHERE room = ? AND seat = ? AND token IS NULL').run(token, name, person, code, seat).changes);
       if (n === 1) this.bump(code);
       return n === 1;
     });

@@ -1,9 +1,36 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { RESOURCES } from '../../engine/index.ts';
-import { api, clearToken, getToken, setToken, type ChatMsg, type RoomView } from './api.ts';
+import { api, clearToken, getToken, setToken, type ChatMsg, type Family, type RoomView } from './api.ts';
 import { Board } from './Board.tsx';
 
 const ICON: Record<string, string> = { brick: '🧱', lumber: '🪵', wool: '🐑', grain: '🌾', ore: '⛰️' };
+
+/** Signed-in collinsgames.com account, if the hub's secret is configured here. */
+function useFamily(): Family | null {
+  const [family, setFamily] = useState<Family | null>(null);
+  useEffect(() => {
+    api.family().then(setFamily, () => setFamily(null));
+  }, []);
+  return family;
+}
+
+/** "Playing as …" for family members; a name box and a sign-in link for guests. */
+function WhoAmI({ family, name, setName }: { family: Family | null; name: string; setName: (s: string) => void }) {
+  if (family?.person) return <p class="whoami">Playing as <strong>{family.person.name}</strong></p>;
+  return (
+    <>
+      <label>
+        Your name
+        <input value={name} onInput={(e) => setName(e.currentTarget.value)} maxLength={24} autoComplete="nickname" />
+      </label>
+      {family?.enabled && (
+        <a class="small-link" href={`${family.hub}/sign-in?next=${encodeURIComponent(location.href)}`}>
+          Sign in to play as yourself and count your wins
+        </a>
+      )}
+    </>
+  );
+}
 
 const roomCodeFromPath = () => /^\/r\/([A-Za-z0-9]{5})/.exec(location.pathname)?.[1]?.toUpperCase() ?? null;
 
@@ -27,12 +54,15 @@ function Home({ onEnter }: { onEnter: (code: string) => void }) {
   const [name, setName] = useState(localStorage.getItem('hh:name') ?? '');
   const [joinCode, setJoinCode] = useState('');
   const [error, setError] = useState('');
+  const family = useFamily();
+  const signedIn = !!family?.person;
   const remember = () => localStorage.setItem('hh:name', name.trim());
 
   const create = async () => {
     try {
       remember();
-      const r = await api.create(`${name.trim() || 'Someone'}'s game`, name);
+      const who = family?.person?.name ?? name.trim();
+      const r = await api.create(`${who || 'Someone'}'s game`, name);
       setToken(r.code, r.token);
       onEnter(r.code);
     } catch (e) {
@@ -51,13 +81,11 @@ function Home({ onEnter }: { onEnter: (code: string) => void }) {
 
   return (
     <main class="home">
+      <a class="back-link" href="https://collinsgames.com">← All Collins Games</a>
       <h1>⬢ Hexhaven</h1>
       <p class="muted">Family game night.</p>
-      <label>
-        Your name
-        <input value={name} onInput={(e) => setName(e.currentTarget.value)} maxLength={24} autoComplete="nickname" />
-      </label>
-      <button class="primary" disabled={!name.trim()} onClick={create}>Create a game</button>
+      <WhoAmI family={family} name={name} setName={setName} />
+      <button class="primary" disabled={!signedIn && !name.trim()} onClick={create}>Create a game</button>
       <div class="row">
         <input placeholder="Room code" value={joinCode} maxLength={5} onInput={(e) => setJoinCode(e.currentTarget.value.toUpperCase())} />
         <button disabled={joinCode.length !== 5} onClick={() => (remember(), onEnter(joinCode))}>Join</button>
@@ -205,13 +233,15 @@ function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
 function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isAdmin: boolean; run: (fn: () => Promise<unknown>) => void; onJoined: () => void }) {
   const { room, code, mySeat, isAdmin, run } = props;
   const [name, setName] = useState(localStorage.getItem('hh:name') ?? '');
+  const family = useFamily();
+  const signedIn = !!family?.person;
   const link = `${location.origin}/r/${code}`;
   const open = room.seats.filter((s) => !s.claimed);
   const join = (seat?: number) =>
     run(async () => {
       const r = await api.join(code, name, seat);
       setToken(code, r.token);
-      localStorage.setItem('hh:name', name.trim());
+      if (!signedIn) localStorage.setItem('hh:name', name.trim());
       props.onJoined();
     });
 
@@ -228,10 +258,10 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
       </ul>
       {mySeat === null && (
         <>
-          <input placeholder="Your name" value={name} maxLength={24} onInput={(e) => setName(e.currentTarget.value)} />
+          <WhoAmI family={family} name={name} setName={setName} />
           {open.length
             ? open.map((s) => <button key={s.seat} onClick={() => join(s.seat)}>Take {s.name}'s seat</button>)
-            : <button class="primary" disabled={!name.trim()} onClick={() => join()}>Join game</button>}
+            : <button class="primary" disabled={!signedIn && !name.trim()} onClick={() => join()}>Join game</button>}
         </>
       )}
       <button onClick={() => navigator.clipboard?.writeText(link)}>Copy invite link</button>

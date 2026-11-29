@@ -266,7 +266,7 @@ Every admin action is an event: it shows in the log and can itself be undone.
 | # | Deliverable | Done when |
 |---|---|---|
 | **M0** | Repo, tooling, engine skeleton (board, event log, roll/produce, undo), server (rooms, SSE, storage interface with SQLite + Neon, chat, export/import), minimal web view, Vercel deploy | `npm run check` passes; the live smoke test passes against the Vercel URL |
-| M1 | Complete base-game engine: setup, building, robber flow, dev cards, longest road, largest army, win; random-bot sim | 200 simulated games finish with zero invariant failures |
+| M1 | Complete base-game engine: setup, building, robber flow, dev cards, longest road, largest army, win (set `state.winner`, which reports to collinsgames.com); random-bot sim | 200 simulated games finish with zero invariant failures |
 | M2 | Playable UI: lobby, board interaction, hand, build sheet, prompts, mobile layout, PWA | a 4-person game played on phones |
 | M3 | Trading UI (offer/accept/decline/counter, bank/ports), log rendering, chat polish | a trade takes ≤ 3 taps per side |
 | M4 | Admin console + live house rules + undo UI + free-edit mode | every item in §4.5 works and is logged |

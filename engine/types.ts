@@ -99,6 +99,8 @@ export interface GameState {
   buildings: Record<string, Building>; // vertex id -> building
   roads: Record<string, number>; // edge id -> owner seat
   seq: number; // number of events applied
+  /** Seat that won, once someone has (set by the win check in M1). */
+  winner?: number | null;
 }
 
 export interface Dice {

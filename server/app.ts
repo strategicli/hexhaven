@@ -12,11 +12,16 @@ import { extname, join, normalize, resolve } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import { HttpError, Rooms } from './rooms.ts';
 import type { Store } from './store.ts';
+import { HUB_URL, readSession, type ResultsSink } from './family.ts';
 
 export interface AppOptions {
   store: Store;
   staticDir?: string;
   passphrase?: string;
+  /** collinsgames.com SESSION_SECRET: lets signed-in family members play as themselves. */
+  familySecret?: string;
+  /** Where finished games are reported (collinsgames.com family board). */
+  results?: ResultsSink;
   /** How long one SSE stream stays open (Vercel Hobby caps functions at 300 s). */
   streamMaxMs?: number;
   /** How often a stream checks for changes. */
@@ -37,7 +42,8 @@ const MIME: Record<string, string> = {
 type Handler = (req: IncomingMessage, res: ServerResponse, params: Record<string, string>, url: URL) => Promise<unknown>;
 
 export function createApp(opts: AppOptions) {
-  const rooms = new Rooms(opts.store);
+  const rooms = new Rooms(opts.store, opts.results);
+  const familyOf = (req: IncomingMessage) => readSession(req.headers.cookie, opts.familySecret);
   const streamMaxMs = opts.streamMaxMs ?? 280_000;
   const pollMs = opts.pollMs ?? 1000;
   const routes: { method: string; pattern: RegExp; keys: string[]; handler: Handler }[] = [];
@@ -55,6 +61,9 @@ export function createApp(opts: AppOptions) {
 
   route('GET', '/api/health', async () => ({ ok: true, rooms: await opts.store.roomCount() }));
 
+  // Who is signed in to collinsgames.com on this device (null for guests).
+  route('GET', '/api/family', async (req) => ({ enabled: !!opts.familySecret, hub: HUB_URL, person: familyOf(req) }));
+
   route('POST', '/api/unlock', async (req, res) => {
     const body = await readJson(req);
     if (!opts.passphrase) return { ok: true };
@@ -65,7 +74,7 @@ export function createApp(opts: AppOptions) {
 
   route('POST', '/api/rooms', async (req) => {
     const b = await readJson(req);
-    return rooms.create(String(b.name ?? ''), String(b.playerName ?? ''), b.rules ?? {});
+    return rooms.create(String(b.name ?? ''), String(b.playerName ?? ''), b.rules ?? {}, familyOf(req));
   });
 
   route('POST', '/api/rooms/import', async (req, _res, _p, url) => {
@@ -82,7 +91,7 @@ export function createApp(opts: AppOptions) {
 
   route('POST', '/api/rooms/:code/join', async (req, _res, p) => {
     const b = await readJson(req);
-    return rooms.join(p.code, String(b.playerName ?? ''), b.seat === undefined || b.seat === null ? undefined : Number(b.seat));
+    return rooms.join(p.code, String(b.playerName ?? ''), b.seat === undefined || b.seat === null ? undefined : Number(b.seat), familyOf(req));
   });
 
   route('POST', '/api/rooms/:code/start', async (req, _res, p, url) => {
