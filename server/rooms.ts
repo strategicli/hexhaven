@@ -1,0 +1,321 @@
+// Room service: seats, game events, undo, chat, export/import.
+// Independent of HTTP so it can be tested directly.
+//
+// Serverless-safe: rooms are cached per instance but re-validated against the
+// stored `version` on every request. Writes use optimistic concurrency (the
+// event seq is a primary key); on a conflict we reload and retry.
+
+import { randomBytes } from 'node:crypto';
+import {
+  apply,
+  createGameEvent,
+  decide,
+  describe,
+  SEAT_COLORS,
+  type Actor,
+  type AdminCommand,
+  type Command,
+  type GameEvent,
+  type GameState,
+  type HouseRules,
+} from '../engine/index.ts';
+import type { ChatRow, EventRow, SeatRow, Store } from './store.ts';
+
+export const MAX_SEATS = 4;
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const RETRIES = 5;
+
+/** Non-game entries in the event log (never passed to the engine). */
+type MetaEvent = { type: 'meta.undo'; seqs: number[] };
+type StoredEvent = GameEvent | MetaEvent;
+
+export class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export interface LogLine {
+  seq: number;
+  ts: number;
+  text: string;
+  actor: string;
+  reverted: boolean;
+}
+
+export interface RoomView {
+  code: string;
+  name: string;
+  version: number;
+  started: boolean;
+  seats: { seat: number; name: string; color: string; admin: boolean; claimed: boolean }[];
+  rules: Partial<HouseRules>;
+  state: GameState | null;
+  log: LogLine[];
+}
+
+interface Loaded {
+  code: string;
+  name: string;
+  version: number;
+  rules: Partial<HouseRules>;
+  seats: SeatRow[];
+  events: EventRow[];
+  state: GameState | null;
+  log: LogLine[];
+}
+
+const token = () => randomBytes(18).toString('base64url');
+const isMeta = (row: EventRow) => row.json.startsWith('{"type":"meta.');
+const isCreate = (row: EventRow) => row.json.startsWith('{"type":"gameCreated"');
+
+export class Rooms {
+  store: Store;
+  cache = new Map<string, Loaded>();
+
+  constructor(store: Store) {
+    this.store = store;
+  }
+
+  // ---- loading ----
+
+  /** Cached room, re-validated against the stored version (one cheap query). */
+  async load(code: string): Promise<Loaded> {
+    code = code.toUpperCase();
+    const version = await this.store.version(code);
+    if (version === undefined) throw new HttpError(404, 'Room not found');
+    const cached = this.cache.get(code);
+    if (cached && cached.version === version) return cached;
+    return this.reload(code);
+  }
+
+  private async reload(code: string): Promise<Loaded> {
+    const [row, seats, events] = await Promise.all([this.store.getRoom(code), this.store.seats(code), this.store.events(code)]);
+    if (!row) throw new HttpError(404, 'Room not found');
+    const loaded: Loaded = { code, name: row.name, version: row.version, rules: JSON.parse(row.rules), seats, events, state: null, log: [] };
+    rebuild(loaded);
+    this.cache.set(code, loaded);
+    return loaded;
+  }
+
+  /** Run a write against fresh state; retry if another instance wrote first. */
+  private async withRetry<T>(code: string, fn: (room: Loaded) => Promise<T | typeof CONFLICT>): Promise<T> {
+    for (let i = 0; i < RETRIES; i++) {
+      const room = await this.load(code);
+      const out = await fn(room);
+      if (out !== CONFLICT) {
+        this.cache.delete(room.code); // next read reloads the committed state
+        return out;
+      }
+      this.cache.delete(room.code);
+    }
+    throw new HttpError(409, 'Too much contention; try again');
+  }
+
+  // ---- views ----
+
+  async view(code: string): Promise<RoomView> {
+    return toView(await this.load(code));
+  }
+
+  async chat(code: string, afterId = 0): Promise<ChatRow[]> {
+    const r = await this.load(code);
+    return this.store.chatSince(r.code, afterId);
+  }
+
+  // ---- seats ----
+
+  async auth(code: string, tok: string | null | undefined): Promise<SeatRow> {
+    const r = await this.load(code);
+    const seat = tok ? r.seats.find((s) => s.token === tok) : undefined;
+    if (!seat) throw new HttpError(401, 'Not seated in this room');
+    return seat;
+  }
+
+  private newCode(): string {
+    return [...randomBytes(5)].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
+  }
+
+  async create(name: string, playerName: string, rules: Partial<HouseRules> = {}) {
+    const tok = token();
+    for (let i = 0; i < RETRIES; i++) {
+      const code = this.newCode();
+      const ok = await this.store.createRoom(
+        { code, name: clean(name, 40) || 'Game night', created: Date.now(), rules: JSON.stringify(rules) },
+        { seat: 0, name: clean(playerName, 24) || 'Host', color: SEAT_COLORS[0], token: tok, admin: 1 },
+      );
+      if (ok) return { code, token: tok, seat: 0 };
+    }
+    throw new HttpError(500, 'Could not allocate a room code');
+  }
+
+  async join(code: string, playerName: string, seat?: number): Promise<{ token: string; seat: number }> {
+    const name = clean(playerName, 24);
+    if (!name) throw new HttpError(400, 'Name required');
+    const tok = token();
+    return this.withRetry(code, async (r) => {
+      if (seat !== undefined) {
+        // Claim an existing unclaimed seat (imported games, re-issued seats).
+        if (!(await this.store.claimSeat(r.code, seat, tok, name))) throw new HttpError(409, 'Seat is not available');
+        return { token: tok, seat };
+      }
+      if (r.state) throw new HttpError(409, 'Game already started; ask the admin for a seat');
+      if (r.seats.length >= MAX_SEATS) throw new HttpError(409, 'Room is full');
+      if (r.seats.some((s) => s.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, 'Name already taken');
+      const next = r.seats.length;
+      const ok = await this.store.addSeat(r.code, { seat: next, name, color: SEAT_COLORS[next], token: tok, admin: 0 });
+      return ok ? { token: tok, seat: next } : CONFLICT;
+    });
+  }
+
+  async setAdmin(code: string, tok: string, seat: number, admin: boolean): Promise<void> {
+    const me = await this.auth(code, tok);
+    if (!me.admin) throw new HttpError(403, 'Admin only');
+    const r = await this.load(code);
+    if (!r.seats.some((s) => s.seat === seat)) throw new HttpError(404, 'No such seat');
+    await this.store.setAdmin(r.code, seat, admin);
+    this.cache.delete(r.code);
+  }
+
+  // ---- game ----
+
+  private async append(r: Loaded, actor: string, events: StoredEvent[], revert: number[] = []) {
+    let seq = r.events.length;
+    const rows = events.map((ev) => ({ seq: ++seq, ts: Date.now(), actor, json: JSON.stringify(ev), reverted: 0 }));
+    return (await this.store.appendEvents(r.code, rows, revert)) ? undefined : CONFLICT;
+  }
+
+  async start(code: string, tok: string, seed?: number): Promise<void> {
+    const me = await this.auth(code, tok);
+    if (!me.admin) throw new HttpError(403, 'Only the admin can start the game');
+    await this.withRetry(code, async (r) => {
+      if (r.state) throw new HttpError(409, 'Already started');
+      if (r.seats.length < 2) throw new HttpError(409, 'Need at least 2 players');
+      const ev = createGameEvent({ players: r.seats.map((s) => ({ name: s.name, color: s.color })), rules: r.rules, seed });
+      return this.append(r, `admin:${me.seat}`, [ev]);
+    });
+  }
+
+  async command(code: string, tok: string, command: Command | AdminCommand): Promise<void> {
+    const me = await this.auth(code, tok);
+    const isAdmin = String(command?.type).startsWith('admin.');
+    if (isAdmin && !me.admin) throw new HttpError(403, 'Admin only');
+    const actor: Actor = isAdmin ? { kind: 'admin', seat: me.seat } : { kind: 'seat', seat: me.seat };
+    await this.withRetry(code, async (r) => {
+      if (!r.state) throw new HttpError(409, 'Game has not started');
+      const res = decide(r.state, actor, command);
+      if (!res.ok) throw new HttpError(422, res.error);
+      return this.append(r, `${actor.kind}:${me.seat}`, res.events);
+    });
+  }
+
+  /** Revert the last `count` active game events (never the gameCreated event). */
+  async undo(code: string, tok: string, count = 1): Promise<void> {
+    const me = await this.auth(code, tok);
+    if (!me.admin) throw new HttpError(403, 'Admin only');
+    await this.withRetry(code, async (r) => {
+      const active = r.events.filter((e) => !e.reverted && !isMeta(e) && !isCreate(e));
+      const targets = active.slice(-Math.max(1, Math.min(count, active.length))).map((t) => t.seq);
+      if (!active.length) throw new HttpError(409, 'Nothing to undo');
+      return this.append(r, `admin:${me.seat}`, [{ type: 'meta.undo', seqs: targets }], targets);
+    });
+  }
+
+  async postChat(code: string, tok: string, text: string): Promise<ChatRow> {
+    const me = await this.auth(code, tok);
+    const body = clean(text, 500);
+    if (!body) throw new HttpError(400, 'Empty message');
+    return this.store.addChat(code.toUpperCase(), Date.now(), me.seat, body);
+  }
+
+  // ---- export / import ----
+
+  async export(code: string): Promise<ExportFile> {
+    const r = await this.load(code);
+    const chat = await this.store.chatSince(r.code, 0);
+    return {
+      format: 'hexhaven-game',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      room: { code: r.code, name: r.name, rules: r.rules },
+      seats: r.seats.map((s) => ({ seat: s.seat, name: s.name, color: s.color, admin: !!s.admin })),
+      events: r.events.map((e) => ({ seq: e.seq, ts: e.ts, actor: e.actor, reverted: !!e.reverted, event: JSON.parse(e.json) })),
+      chat: chat.map(({ ts, seat, text }) => ({ ts, seat, text })),
+    };
+  }
+
+  async import(file: ExportFile, claimSeat = 0): Promise<{ code: string; token: string; seat: number }> {
+    if (file?.format !== 'hexhaven-game' || file.version !== 1) throw new HttpError(400, 'Not a Hexhaven v1 export');
+    if (!file.seats.some((s) => s.seat === claimSeat)) throw new HttpError(400, 'No such seat to claim');
+    // Validate by replaying before writing anything.
+    let state: GameState | null = null;
+    for (const e of file.events) {
+      if (!e.reverted && !String(e.event?.type).startsWith('meta.')) state = apply(state, e.event as GameEvent);
+    }
+    const tok = token();
+    for (let i = 0; i < RETRIES; i++) {
+      const code = this.newCode();
+      const ok = await this.store.importRoom({
+        room: { code, name: clean(file.room.name, 40) || 'Imported game', created: Date.now(), rules: JSON.stringify(file.room.rules ?? {}) },
+        seats: file.seats.map((s) => ({
+          seat: s.seat, name: clean(s.name, 24), color: s.color,
+          token: s.seat === claimSeat ? tok : null,
+          admin: s.seat === claimSeat ? 1 : 0,
+        })),
+        events: file.events.map((e, n) => ({ seq: n + 1, ts: e.ts, actor: e.actor, json: JSON.stringify(e.event), reverted: e.reverted ? 1 : 0 })),
+        chat: file.chat.map((c) => ({ ts: c.ts, seat: c.seat, text: clean(c.text, 500) })),
+      });
+      if (ok) return { code, token: tok, seat: claimSeat };
+    }
+    throw new HttpError(500, 'Could not allocate a room code');
+  }
+}
+
+const CONFLICT = Symbol('conflict');
+
+/** Replay all non-reverted events into state and log lines. */
+function rebuild(room: Loaded): void {
+  let state: GameState | null = null;
+  const log: LogLine[] = [];
+  for (const row of room.events) {
+    const ev = JSON.parse(row.json) as StoredEvent;
+    if (ev.type === 'meta.undo') {
+      const undone = log.filter((l) => ev.seqs.includes(l.seq)).map((l) => l.text);
+      log.push({ seq: row.seq, ts: row.ts, actor: row.actor, reverted: false, text: `Admin undid: ${undone.join(' / ')}` });
+      continue;
+    }
+    log.push({ seq: row.seq, ts: row.ts, actor: row.actor, reverted: !!row.reverted, text: describe(ev, state) });
+    if (!row.reverted) state = apply(state, ev);
+  }
+  room.state = state;
+  room.log = log;
+}
+
+function toView(r: Loaded): RoomView {
+  return {
+    code: r.code,
+    name: r.name,
+    version: r.version,
+    started: r.state !== null,
+    seats: r.seats.map((s) => ({ seat: s.seat, name: s.name, color: s.color, admin: !!s.admin, claimed: s.token !== null })),
+    rules: r.rules,
+    state: r.state,
+    log: r.log,
+  };
+}
+
+export interface ExportFile {
+  format: 'hexhaven-game';
+  version: 1;
+  exportedAt: string;
+  room: { code: string; name: string; rules: Partial<HouseRules> };
+  seats: { seat: number; name: string; color: string; admin: boolean }[];
+  events: { seq: number; ts: number; actor: string; reverted: boolean; event: StoredEvent }[];
+  chat: { ts: number; seat: number; text: string }[];
+}
+
+function clean(s: unknown, max: number): string {
+  return String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
+}

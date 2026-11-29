@@ -1,0 +1,167 @@
+// Board geometry and generation.
+//
+// Hexes use axial coordinates (q, r), pointy-top. Vertices live on an exact
+// integer lattice: a hex center is (2q + r, 3r), and its six corners are the
+// offsets below. Shared corners get identical keys, so no float rounding and no
+// duplicate vertices. An edge key is its two vertex keys, sorted, joined by "|".
+
+import type { Board, EdgeInfo, Hex, Port, Resource, Terrain, VertexInfo } from './types.ts';
+import { makeRng, shuffle, type Rng } from './rng.ts';
+
+const CORNERS: readonly [number, number][] = [
+  [0, -2], [1, -1], [1, 1], [0, 2], [-1, 1], [-1, -1],
+];
+
+const AXIAL_NEIGHBORS: readonly [number, number][] = [
+  [1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1],
+];
+
+export function hexId(q: number, r: number): string {
+  return `${q},${r}`;
+}
+
+export function hexCenter(q: number, r: number): [number, number] {
+  return [2 * q + r, 3 * r];
+}
+
+export function hexCornerKeys(q: number, r: number): string[] {
+  const [cx, cy] = hexCenter(q, r);
+  return CORNERS.map(([dx, dy]) => `${cx + dx},${cy + dy}`);
+}
+
+export function edgeKey(a: string, b: string): string {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+
+/** Lattice point -> pixel position for a hex of the given radius (center to corner). */
+export function latticeToPixel(key: string, size: number): [number, number] {
+  const [x, y] = key.split(',').map(Number);
+  return [(x * Math.sqrt(3) * size) / 2, (y * size) / 2];
+}
+
+export function hexNeighbors(q: number, r: number): [number, number][] {
+  return AXIAL_NEIGHBORS.map(([dq, dr]) => [q + dq, r + dr]);
+}
+
+/** All axial coordinates within `radius` of the origin. */
+export function hexagonCoords(radius: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let q = -radius; q <= radius; q++) {
+    for (let r = Math.max(-radius, -q - radius); r <= Math.min(radius, -q + radius); r++) {
+      out.push([q, r]);
+    }
+  }
+  return out;
+}
+
+const BASE_TERRAIN: Terrain[] = [
+  ...Array<Terrain>(4).fill('forest'),
+  ...Array<Terrain>(4).fill('pasture'),
+  ...Array<Terrain>(4).fill('fields'),
+  ...Array<Terrain>(3).fill('hills'),
+  ...Array<Terrain>(3).fill('mountains'),
+  'desert',
+];
+
+const BASE_NUMBERS = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
+
+const BASE_PORTS: (Resource | 'any')[] = ['any', 'any', 'any', 'any', 'brick', 'lumber', 'wool', 'grain', 'ore'];
+
+/** Gaps between ports walking the 30 coastal edges of the 19-hex board. */
+const PORT_GAPS = [3, 4, 3, 3, 4, 3, 3, 4, 3];
+
+export interface BoardOptions {
+  balancedSixEight?: boolean;
+}
+
+/** Build vertex/edge adjacency for a set of hexes. */
+export function buildGraph(hexes: Hex[]): { vertices: Record<string, VertexInfo>; edges: Record<string, EdgeInfo> } {
+  const vertices: Record<string, VertexInfo> = {};
+  const edges: Record<string, EdgeInfo> = {};
+  const vertex = (k: string) => (vertices[k] ??= { hexes: [], edges: [], neighbors: [] });
+
+  for (const h of hexes) {
+    const corners = hexCornerKeys(h.q, h.r);
+    for (let i = 0; i < 6; i++) {
+      const a = corners[i];
+      const b = corners[(i + 1) % 6];
+      vertex(a).hexes.push(h.id);
+      const e = edgeKey(a, b);
+      if (!edges[e]) {
+        edges[e] = { vertices: a < b ? [a, b] : [b, a] };
+        vertex(a).edges.push(e);
+        vertex(b).edges.push(e);
+        vertex(a).neighbors.push(b);
+        vertex(b).neighbors.push(a);
+      }
+    }
+  }
+  return { vertices, edges };
+}
+
+/** Edges touched by exactly one land hex, ordered clockwise around the board. */
+export function coastalEdges(hexes: Hex[]): string[] {
+  const count = new Map<string, number>();
+  for (const h of hexes) {
+    const c = hexCornerKeys(h.q, h.r);
+    for (let i = 0; i < 6; i++) {
+      const e = edgeKey(c[i], c[(i + 1) % 6]);
+      count.set(e, (count.get(e) ?? 0) + 1);
+    }
+  }
+  const coast = [...count].filter(([, n]) => n === 1).map(([e]) => e);
+  const angle = (e: string) => {
+    const [a, b] = e.split('|').map((k) => latticeToPixel(k, 1));
+    return Math.atan2((a[1] + b[1]) / 2, (a[0] + b[0]) / 2);
+  };
+  return coast.sort((x, y) => angle(x) - angle(y));
+}
+
+function sixEightAdjacent(hexes: Hex[]): boolean {
+  const red = new Set(hexes.filter((h) => h.number === 6 || h.number === 8).map((h) => h.id));
+  for (const h of hexes) {
+    if (!red.has(h.id)) continue;
+    for (const [q, r] of hexNeighbors(h.q, h.r)) {
+      if (red.has(hexId(q, r))) return true;
+    }
+  }
+  return false;
+}
+
+function placeNumbers(rng: Rng, hexes: Hex[], balanced: boolean): void {
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    const numbers = shuffle(rng, BASE_NUMBERS);
+    let i = 0;
+    for (const h of hexes) h.number = h.terrain === 'desert' ? null : numbers[i++];
+    if (!balanced || !sixEightAdjacent(hexes)) return;
+  }
+}
+
+/** Standard 19-hex board for 3-4 players. */
+export function generateBaseBoard(seed: number, options: BoardOptions = {}): Board {
+  const rng = makeRng(seed);
+  const terrain = shuffle(rng, BASE_TERRAIN);
+  const hexes: Hex[] = hexagonCoords(2).map(([q, r], i) => ({
+    id: hexId(q, r),
+    q,
+    r,
+    terrain: terrain[i],
+    number: null,
+  }));
+  placeNumbers(rng, hexes, options.balancedSixEight ?? true);
+
+  const { vertices, edges } = buildGraph(hexes);
+  const coast = coastalEdges(hexes);
+  const offset = Math.floor(rng() * coast.length);
+  const kinds = shuffle(rng, BASE_PORTS);
+  const ports: Port[] = [];
+  let at = offset;
+  for (let i = 0; i < kinds.length; i++) {
+    const kind = kinds[i];
+    ports.push({ edge: coast[at % coast.length], kind, ratio: kind === 'any' ? 3 : 2 });
+    at += PORT_GAPS[i];
+  }
+
+  const desert = hexes.find((h) => h.terrain === 'desert')!;
+  return { hexes, vertices, edges, ports, robber: desert.id };
+}
