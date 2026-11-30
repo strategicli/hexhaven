@@ -4,6 +4,7 @@ import { useFamily, WhoAmI } from './family.tsx';
 import { Game } from './Game.tsx';
 import { Icon } from './icons.tsx';
 import { Err, useRun } from './util.tsx';
+import { RoomSettings } from './RoomSettings.tsx';
 
 const STEP_MS = 400;
 
@@ -193,7 +194,8 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
           <Err text={joinErr} />
         </>
       )}
-      {isAdmin && !full && (
+      <RoomSettings room={room} code={code} isAdmin={isAdmin} onChanged={refresh} />
+      {isAdmin && !full && !room.rules.modules?.length && (
         <div class="box" data-testid="add-bot">
           <h3><Icon name="robot" /> Add computer player</h3>
           <div class="row">

@@ -123,6 +123,13 @@ export class SqliteStore implements Store {
     });
   }
 
+  async setRules(code: string, rules: string) {
+    this.tx(() => {
+      this.db.prepare('UPDATE rooms SET rules = ? WHERE code = ?').run(rules, code);
+      this.bump(code);
+    });
+  }
+
   async setAdmin(code: string, seat: number, admin: boolean) {
     this.tx(() => {
       this.db.prepare('UPDATE seats SET admin = ? WHERE room = ? AND seat = ?').run(admin ? 1 : 0, code, seat);

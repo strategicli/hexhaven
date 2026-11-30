@@ -1,0 +1,41 @@
+{
+ "id": "classic",
+ "name": "Classic island",
+ "blurb": "One fixed 19-tile board, the same every game.",
+ "players": [
+  2,
+  4
+ ],
+ "hexes": [
+  { "q": -2, "r": 0, "terrain": "pasture", "number": 9 },
+  { "q": -2, "r": 1, "terrain": "pasture", "number": 2 },
+  { "q": -2, "r": 2, "terrain": "fields", "number": 8 },
+  { "q": -1, "r": -1, "terrain": "forest", "number": 6 },
+  { "q": -1, "r": 0, "terrain": "mountains", "number": 3 },
+  { "q": -1, "r": 1, "terrain": "hills", "number": 5 },
+  { "q": -1, "r": 2, "terrain": "hills", "number": 4 },
+  { "q": 0, "r": -2, "terrain": "pasture", "number": 4 },
+  { "q": 0, "r": -1, "terrain": "mountains", "number": 10 },
+  { "q": 0, "r": 0, "terrain": "forest", "number": 10 },
+  { "q": 0, "r": 1, "terrain": "hills", "number": 11 },
+  { "q": 0, "r": 2, "terrain": "mountains", "number": 6 },
+  { "q": 1, "r": -2, "terrain": "desert", "number": null },
+  { "q": 1, "r": -1, "terrain": "forest", "number": 8 },
+  { "q": 1, "r": 0, "terrain": "forest", "number": 3 },
+  { "q": 1, "r": 1, "terrain": "fields", "number": 11 },
+  { "q": 2, "r": -2, "terrain": "fields", "number": 12 },
+  { "q": 2, "r": -1, "terrain": "pasture", "number": 5 },
+  { "q": 2, "r": 0, "terrain": "fields", "number": 9 }
+ ],
+ "ports": [
+  { "q": 2, "r": -1, "side": 0, "kind": "brick" },
+  { "q": 2, "r": 0, "side": 1, "kind": "any" },
+  { "q": 0, "r": 2, "side": 1, "kind": "any" },
+  { "q": -1, "r": 2, "side": 2, "kind": "ore" },
+  { "q": -2, "r": 2, "side": 3, "kind": "any" },
+  { "q": -2, "r": 0, "side": 3, "kind": "lumber" },
+  { "q": -1, "r": -1, "side": 4, "kind": "any" },
+  { "q": 0, "r": -2, "side": 5, "kind": "grain" },
+  { "q": 2, "r": -2, "side": 5, "kind": "wool" }
+ ]
+}

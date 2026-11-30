@@ -1,0 +1,131 @@
+// The rules-module API. Every optional rule set (and the base game itself) is one
+// plain object of this shape. The core (engine/game.ts, engine/rules.ts) calls the
+// hooks of every module switched on in state.rules.modules, in MODULES order
+// (engine/modules/index.ts). See docs/EXPANSIONS.md "Module API" for a walkthrough.
+//
+// Golden rules for module authors:
+//  - Commands, events and prompt kinds you own are prefixed "<id>." (e.g. "sea.buildShip").
+//  - decide-time code may use `rng`; apply-time code (apply/after/init) must be pure and
+//    deterministic: every random result goes into an event.
+//  - Your mutable state lives in state.ext[id]; static board data in state.board.ext[id].
+//    The core deep-copies state.ext before each apply, so you may mutate s.ext[id] in place.
+//    Base fields (players, hands, bank, buildings, roads, pending) are already copied too.
+//    s.board is SHARED between states: replace it (s.board = { ...s.board, ... }) to change it.
+//  - Never call engine functions at the top level of a module file (import cycles).
+
+import type { Board, Command, DecideResult, Dice, GameEvent, GameState, Hand, HouseRules, ModuleId } from '../types.ts';
+import type { Rng } from '../rng.ts';
+
+export interface ModuleOption {
+  /** Player-facing label for the lobby toggle. */
+  label: string;
+  default: boolean | number;
+  min?: number;
+  max?: number;
+}
+
+export interface RulesModule {
+  id: ModuleId | 'base';
+  /** Player-facing name (original wording, never a trademarked game name). */
+  name: string;
+  /** One-line plain-English description for the lobby. */
+  blurb: string;
+  /** Lobby grouping. */
+  group: 'expansion' | 'addon' | 'catchup';
+  /** Other modules that must be on for this one to work. */
+  requires?: ModuleId[];
+  /** House-rule defaults this module changes (e.g. knights: { victoryPoints: 13 }). Room settings still win. */
+  rules?: Partial<HouseRules>;
+  /** Module options shown in the lobby, keyed WITHOUT the "id." prefix. Read with opt(state, id, key). */
+  options?: Record<string, ModuleOption>;
+  /** Extra card kinds held in hands and the bank, with how many exist (e.g. { paper: 12 }). Trade, discard and steal treat them like resources. */
+  cards?: Record<string, number>;
+
+  // ---- setup ----
+  /** Called once at game creation, in module order, after the base or scenario board is made. Return the (possibly replaced) board. Put static data in board.ext[id]. Must use only `rng` for randomness. */
+  board?(board: Board, ctx: { rules: HouseRules; rng: Rng; players: number }): Board;
+  /** Called when gameCreated is applied, after the base state exists. Set s.ext[id]. Pure. */
+  init?(s: GameState): void;
+
+  // ---- commands ----
+  /** Validate one of YOUR commands ("id.*") and return events. The core already refused it if the game is over or a guard vetoed it. Check turn/pending yourself (see helpers below). */
+  decide?(state: GameState, seat: number, command: Command, rng: Rng): DecideResult;
+  /** Reduce one of YOUR events ("id.*") into the copied state `s`. Pure. */
+  apply?(s: GameState, event: GameEvent): void;
+  /** Runs after EVERY event's reducer (base, yours, other modules'). Use it to react: onBuild (settlementBuilt/cityBuilt/roadBuilt), afterRoll bookkeeping (rolled), turn start (turnEnded). Pure. */
+  after?(s: GameState, event: GameEvent): void;
+  /** Veto any command, including base ones (return an error message), e.g. knights refuses buyDevCard, sea refuses moving the robber onto sea. Also filters legalCommands. */
+  guard?(state: GameState, seat: number, command: Command): string | null;
+  /** Sugar for guard on endTurn: return an error to stop the turn ending (e.g. a step you must finish first). */
+  beforeEndTurn?(state: GameState, seat: number): string | null;
+  /** Every command of YOURS that `seat` could legally issue now. The fuzz sim picks from this, so list everything (sample big spaces, e.g. a few discard splits). Each entry must pass decide(). */
+  legal?(state: GameState, seat: number): Command[];
+  /** Plain-English log line for one of YOUR events. `before` is the state the event was applied to. */
+  describe?(event: GameEvent, before: GameState | null): string;
+
+  // ---- decide-time phase hooks (may use rng; results become events) ----
+  /** Change the dice outcome of a roll (event deck replaces white dice; knights adds red/event die in dice.extra). Leave white alone when state.forcedDice is set. */
+  dice?(state: GameState, dice: Dice, rng: Rng): Dice;
+  /** Adjust resources owed for a roll before the bank-shortage rule (mutate `owed`: seat -> hand). Used by knights (commodities), river, etc. */
+  production?(state: GameState, total: number, owed: Record<number, Hand>): void;
+  /** Extra events right after a roll. `state` already includes the rolled event. (e.g. barbarian ship, progress-card draws, event-card effects.) */
+  afterRoll?(state: GameState, rng: Rng): GameEvent[];
+  /** Extra events after any command. `state` includes `events`. Runs after afterRoll. Keep it cheap. (e.g. fog discovery after a road/ship.) */
+  afterCommand?(state: GameState, events: GameEvent[], rng: Rng): GameEvent[];
+
+  // ---- rule queries (pure) ----
+  /** Scoring: extra victory points for `seat` (may be negative). includeHidden = also count secret cards. */
+  vp?(state: GameState, seat: number, opts: { includeHidden?: boolean }): number;
+  /** Change the points `seat` needs to win (e.g. old boot: +1). Gets the current target. */
+  victoryTarget?(state: GameState, seat: number, target: number): number;
+  /** True if `seat` connects to vertex `v` through a non-road piece (e.g. a ship), so it may build a settlement there. */
+  connects?(state: GameState, seat: number, v: string): boolean;
+  /** True if `seat` may not pass through vertex `v` when building roads or counting the longest route. `from`/`to` are the edges entering and leaving (to is undefined when building). */
+  blocksVertex?(state: GameState, seat: number, v: string, from: string, to?: string): boolean;
+  /** Extra edges in `seat`'s trade route besides roads (e.g. ships). */
+  routeEdges?(state: GameState, seat: number): string[];
+  /** Weight of an edge in the longest route (default 1; the largest weight any module gives wins). */
+  edgeWeight?(state: GameState, edge: string): number;
+  /** Best bank ratio for giving `card`. Gets the best ratio found so far; return it or a better one. */
+  tradeRatio?(state: GameState, seat: number, card: string, best: number): number;
+  /** Cards `seat` may hold on a 7 without discarding (knights: +2 per city wall). Gets the current limit. */
+  discardLimit?(state: GameState, seat: number, limit: number): number;
+
+  /** Sim-only invariant check: return an error message if your state is broken (piece limits, conservation...). */
+  check?(state: GameState): string | null;
+}
+
+// ---- helpers for module authors ----------------------------------------------
+
+/** Is module `id` switched on in this game? */
+export function isOn(state: { rules: HouseRules }, id: ModuleId): boolean {
+  return state.rules.modules?.includes(id) ?? false;
+}
+
+/** Read a module option ("id.key") with its default already applied at game creation. */
+export function opt<T extends boolean | number>(state: { rules: HouseRules }, id: ModuleId, key: string): T {
+  return state.rules.options?.[`${id}.${key}`] as T;
+}
+
+/** The standard "it's my turn, I've rolled, nothing is pending" check. Returns an error or null. */
+export function needFree(state: GameState, seat: number): string | null {
+  if (state.phase !== 'main') return 'Finish setup first';
+  if (seat !== state.current) return 'Not your turn';
+  if (!state.hasRolled) return 'Roll first';
+  if (state.pending.length) return 'Finish the current prompt first';
+  return null;
+}
+
+/** The first prompt of `kind` addressed to `seat`, if any. */
+export function myPending<P extends { kind: string; seat: number }>(state: GameState, seat: number, kind: string): P | undefined {
+  return state.pending.find((p) => p.kind === kind && p.seat === seat) as P | undefined;
+}
+
+/** Remove the first prompt matching `pred`. */
+export function dropPending(s: GameState, pred: (p: GameState['pending'][number]) => boolean): void {
+  const i = s.pending.findIndex(pred);
+  if (i >= 0) s.pending.splice(i, 1);
+}
+
+export const fail = (error: string): DecideResult => ({ ok: false, error });
+export const ok = (...events: GameEvent[]): DecideResult => ({ ok: true, events });

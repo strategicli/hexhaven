@@ -19,6 +19,7 @@ import {
   type GameState,
   makeRng,
   randomSeed,
+  sanitizeRoomRules,
   type HouseRules,
 } from '../engine/index.ts';
 import { BOT_LEVELS, nextBotMove, type BotLevel } from '../engine/bots.ts';
@@ -80,6 +81,16 @@ interface Loaded {
 const token = () => randomBytes(18).toString('base64url');
 const isMeta = (row: EventRow) => row.json.startsWith('{"type":"meta.');
 const isCreate = (row: EventRow) => row.json.startsWith('{"type":"gameCreated"');
+/** Rule sets (expansions, add-ons, catch-up rules) are humans-only: computer players only know the base game. */
+const humansOnly = (rules: Partial<HouseRules>) => (rules.modules?.length ?? 0) > 0;
+const HUMANS_ONLY = 'Computer players only know the base game. Turn off the extra rule sets, or remove the computer players first.';
+function roomRules(input: unknown): Partial<HouseRules> {
+  try {
+    return sanitizeRoomRules(input);
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+}
 
 export class Rooms {
   store: Store;
@@ -154,6 +165,7 @@ export class Rooms {
   /** `family` (a signed-in collinsgames.com account) overrides the typed name. */
   async create(name: string, playerName: string, rules: Partial<HouseRules> = {}, family: FamilyMember | null = null) {
     const tok = token();
+    rules = roomRules(rules);
     if (family) playerName = family.name;
     for (let i = 0; i < RETRIES; i++) {
       const code = this.newCode();
@@ -198,6 +210,19 @@ export class Rooms {
     this.cache.delete(r.code);
   }
 
+  /** Admin replaces the lobby settings (rule sets, their options, board, house rules) before the game starts. */
+  async setRules(code: string, tok: string, input: unknown): Promise<Partial<HouseRules>> {
+    const me = await this.auth(code, tok);
+    if (!me.admin) throw new HttpError(403, 'Admin only');
+    const rules = roomRules(input);
+    return this.withRetry(code, async (r) => {
+      if (r.state) throw new HttpError(409, 'The game has started; the host can change house rules from the Admin tab');
+      if (humansOnly(rules) && r.seats.some((s) => s.bot)) throw new HttpError(409, HUMANS_ONLY);
+      await this.store.setRules(r.code, JSON.stringify(rules));
+      return rules;
+    });
+  }
+
   // ---- computer players ----
 
   /** Admin adds a computer player to the next open seat, before the game starts. */
@@ -207,6 +232,7 @@ export class Rooms {
     if (!(BOT_LEVELS as readonly string[]).includes(level)) throw new HttpError(400, 'Level must be easy, medium or hard');
     return this.withRetry(code, async (r) => {
       if (r.state) throw new HttpError(409, 'Game already started');
+      if (humansOnly(r.rules)) throw new HttpError(409, HUMANS_ONLY);
       if (r.seats.length >= MAX_SEATS) throw new HttpError(409, 'Room is full');
       const label = level[0].toUpperCase() + level.slice(1);
       let name = `Computer (${label})`;
@@ -238,6 +264,7 @@ export class Rooms {
   async runBots(code: string): Promise<number> {
     let r = await this.load(code);
     if (!r.seats.some((s) => s.bot) || !r.seats.some((s) => !s.bot)) return 0; // no computers, or no person to hand the turn to
+    if (humansOnly(r.state?.rules ?? r.rules)) return 0; // computers never play rule-set games
     const rng = makeRng(randomSeed());
     let moves = 0;
     let conflicts = 0;
@@ -294,6 +321,7 @@ export class Rooms {
     await this.withRetry(code, async (r) => {
       if (r.state) throw new HttpError(409, 'Already started');
       if (r.seats.length < 2) throw new HttpError(409, 'Need at least 2 players');
+      if (humansOnly(r.rules) && r.seats.some((s) => s.bot)) throw new HttpError(409, HUMANS_ONLY);
       const ev = createGameEvent({ players: r.seats.map((s) => ({ name: s.name, color: s.color })), rules: r.rules, seed });
       return this.append(r, `admin:${me.seat}`, [ev]);
     });
@@ -382,15 +410,17 @@ export class Rooms {
       if (!e.reverted && !String(e.event?.type).startsWith('meta.')) state = apply(state, e.event as GameEvent);
     }
     const tok = token();
+    // A rule-set game never gets computer players back: their seats come back as open human seats.
+    const noBots = humansOnly(file.room.rules ?? {}) || humansOnly(state?.rules ?? {});
     for (let i = 0; i < RETRIES; i++) {
       const code = this.newCode();
       const ok = await this.store.importRoom({
         room: { code, name: clean(file.room.name, 40) || 'Imported game', created: Date.now(), rules: JSON.stringify(file.room.rules ?? {}) },
         seats: file.seats.map((s) => ({
           seat: s.seat, name: clean(s.name, 24), color: s.color,
-          token: s.seat === claimSeat ? tok : s.bot ? token() : null,
+          token: s.seat === claimSeat ? tok : s.bot && !noBots ? token() : null,
           admin: s.seat === claimSeat ? 1 : 0,
-          bot: s.bot && (BOT_LEVELS as readonly string[]).includes(s.bot) ? s.bot : null,
+          bot: !noBots && s.bot && (BOT_LEVELS as readonly string[]).includes(s.bot) ? s.bot : null,
         })),
         events: file.events.map((e, n) => ({ seq: n + 1, ts: e.ts, actor: e.actor, json: JSON.stringify(e.event), reverted: e.reverted ? 1 : 0, batch: e.batch ?? null })),
         chat: file.chat.map((c) => ({ ts: c.ts, seat: c.seat, text: clean(c.text, 500) })),

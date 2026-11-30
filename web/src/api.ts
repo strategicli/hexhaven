@@ -41,6 +41,7 @@ export const api = {
   start: (code: string) => call('POST', `/api/rooms/${code}/start`, {}, code),
   command: (code: string, command: Command | AdminCommand) => call('POST', `/api/rooms/${code}/command`, { command }, code),
   addBot: (code: string, level: string) => call<{ seat: number; name: string }>("POST", `/api/rooms/${code}/bots`, { level }, code),
+  setRules: (code: string, rules: unknown) => call<{ rules: RoomView['rules'] }>('POST', `/api/rooms/${code}/rules`, { rules }, code),
   removeBot: (code: string, seat: number) => call("DELETE", `/api/rooms/${code}/bots/${seat}`, undefined, code),
   undo: (code: string, count = 1) => call('POST', `/api/rooms/${code}/undo`, { count }, code),
   chat: (code: string, text: string) => call('POST', `/api/rooms/${code}/chat`, { text }, code),

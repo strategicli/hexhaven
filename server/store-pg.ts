@@ -116,6 +116,13 @@ export class PgStore implements Store {
     return rows.length === 1;
   }
 
+  async setRules(code: string, rules: string) {
+    await this.tx([
+      ['UPDATE rooms SET rules = $1 WHERE code = $2', [rules, code]],
+      [BUMP, [code]],
+    ]);
+  }
+
   async setAdmin(code: string, seat: number, admin: boolean) {
     await this.tx([
       ['UPDATE seats SET admin = $1 WHERE room = $2 AND seat = $3', [admin ? 1 : 0, code, seat]],

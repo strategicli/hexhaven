@@ -4,9 +4,12 @@
 export type Resource = 'brick' | 'lumber' | 'wool' | 'grain' | 'ore';
 export const RESOURCES: readonly Resource[] = ['brick', 'lumber', 'wool', 'grain', 'ore'];
 
-export type Terrain = 'hills' | 'forest' | 'pasture' | 'fields' | 'mountains' | 'desert';
+export type BaseTerrain = 'hills' | 'forest' | 'pasture' | 'fields' | 'mountains' | 'desert';
+/** Base terrains plus any a rules module adds ('sea', 'gold', 'lake', 'fog', ...). */
+export type Terrain = BaseTerrain | (string & {});
 
-export const TERRAIN_RESOURCE: Record<Terrain, Resource | null> = {
+/** Terrain -> the resource it produces. Modules may add entries (see docs/EXPANSIONS.md). */
+export const TERRAIN_RESOURCE: Record<string, Resource | null> = {
   hills: 'brick',
   forest: 'lumber',
   pasture: 'wool',
@@ -47,8 +50,16 @@ export interface Board {
   vertices: Record<string, VertexInfo>;
   edges: Record<string, EdgeInfo>;
   ports: Port[];
-  robber: string; // hex id
+  /** Hex id, or '' when the robber is off the board. */
+  robber: string;
+  /** Static board data owned by rules modules, keyed by module id (islands, fishing grounds, river edges...). */
+  ext?: Record<string, any>;
 }
+
+/** Optional rule sets. 'base' is always on and not listed. Ids are internal; player-facing names live in each module. */
+export type ModuleId =
+  | 'sea' | 'knights' | 'fish' | 'oil' | 'river' | 'caravan' | 'harbor'
+  | 'eventDeck' | 'helpers' | 'consolation' | 'charity';
 
 export interface HouseRules {
   victoryPoints: number;
@@ -57,6 +68,12 @@ export interface HouseRules {
   balancedSixEight: boolean;
   tradeBetweenNonCurrent: boolean;
   bankRatio: number;
+  /** Rule sets switched on for this game. Fixed once the game starts. Absent = base game only. */
+  modules?: ModuleId[];
+  /** Fixed board from engine/scenarios (absent = random board). */
+  scenario?: string;
+  /** Module options, keyed "moduleId.option" (e.g. "sea.fog"). Defaults come from each module. */
+  options?: Record<string, boolean | number>;
 }
 
 export const DEFAULT_RULES: HouseRules = {
@@ -109,7 +126,15 @@ export type Pending =
   | { kind: 'discard'; seat: number; count: number }
   | { kind: 'moveRobber'; seat: number }
   | { kind: 'steal'; seat: number; victims: number[] }
-  | { kind: 'roadBuilding'; seat: number; left: number };
+  | { kind: 'roadBuilding'; seat: number; left: number }
+  | ModPending;
+
+/** A prompt owned by a rules module. Its kind is prefixed with the module id, e.g. "sea.goldPick". */
+export interface ModPending {
+  kind: `${ModuleId}.${string}`;
+  seat: number;
+  [k: string]: unknown;
+}
 
 export interface TradeOffer {
   id: number;
@@ -149,16 +174,29 @@ export interface GameState {
   nextOffer: number;
   /** Seat that won, once someone has. */
   winner?: number | null;
+  /** Mutable state owned by rules modules, keyed by module id. Empty object in a base game. */
+  ext: Record<string, any>;
 }
 
 export interface Dice {
   white: [number, number];
   total: number;
+  /** Extra dice/card data added by modules (knights: red + event die; eventDeck: card drawn). */
+  extra?: Record<string, any>;
 }
 
 // ---- Commands (requests) ----------------------------------------------------
 
-export type Command =
+export type Command = BaseCommand | ModCommand;
+
+/** A command owned by a rules module: type is "moduleId.verb" (e.g. "sea.buildShip"). Board spots go in
+ *  fields named `vertex`, `edge` or `hex` (and `from` for a move) so the UI can make them tappable. */
+export interface ModCommand {
+  type: `${ModuleId}.${string}`;
+  [k: string]: unknown;
+}
+
+export type BaseCommand =
   | { type: 'roll' }
   | { type: 'endTurn' }
   | { type: 'placeSettlement'; vertex: string }
@@ -172,7 +210,7 @@ export type Command =
   | { type: 'discard'; cards: Hand }
   | { type: 'moveRobber'; hex: string }
   | { type: 'steal'; victim: number }
-  | { type: 'bankTrade'; give: Resource; get: Resource }
+  | { type: 'bankTrade'; give: string; get: string }
   /** `to` omitted = everyone. `counterOf` marks this as a counter to that offer. */
   | { type: 'offerTrade'; give: Hand; want: Hand; to?: number[]; counterOf?: number }
   | { type: 'respondTrade'; offerId: number; response: 'accept' | 'decline' }
@@ -190,7 +228,15 @@ export type AdminCommand =
 // ---- Events (facts) ---------------------------------------------------------
 // Every random outcome is stored in the event so replay never re-rolls.
 
-export type GameEvent =
+export type GameEvent = BaseEvent | ModEvent;
+
+/** An event owned by a rules module: type is "moduleId.fact" (e.g. "sea.shipBuilt"). */
+export interface ModEvent {
+  type: `${ModuleId}.${string}`;
+  [k: string]: unknown;
+}
+
+export type BaseEvent =
   | {
       type: 'gameCreated';
       board: Board;
@@ -209,7 +255,7 @@ export type GameEvent =
   | { type: 'robberMoved'; seat: number; hex: string; victims: number[] }
   | { type: 'stolen'; seat: number; victim: number; card: Resource }
   | { type: 'promptCleared'; seat: number; kind: Pending['kind'] }
-  | { type: 'bankTraded'; seat: number; give: Resource; get: Resource; ratio: number }
+  | { type: 'bankTraded'; seat: number; give: string; get: string; ratio: number }
   | { type: 'tradeOffered'; offer: TradeOffer; counterOf?: number }
   | { type: 'tradeResponded'; offerId: number; seat: number; response: 'accept' | 'decline' }
   | { type: 'tradeCancelled'; offerId: number }

@@ -117,6 +117,12 @@ export function createApp(opts: AppOptions) {
     return { ok: true };
   });
 
+  // Lobby settings (admin, before start): rule sets, their options, fixed board, house rules.
+  route('POST', '/api/rooms/:code/rules', async (req, _res, p, url) => {
+    const b = await readJson(req);
+    return { rules: await rooms.setRules(p.code, tokenOf(req, url), b.rules ?? {}) };
+  });
+
   route('POST', '/api/rooms/:code/bots/run', async (req, _res, p, url) => ({ moves: await rooms.nudgeBots(p.code, tokenOf(req, url)) }));
 
   route('POST', '/api/rooms/:code/undo', async (req, _res, p, url) => {

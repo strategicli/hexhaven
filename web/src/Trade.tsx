@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { RESOURCES, canAfford, handTotal, tradeRatio, type GameState, type Hand, type Resource, type TradeOffer } from '../../engine/index.ts';
+import { cardKinds, canAfford, handTotal, tradeRatio, type GameState, type Hand, type TradeOffer } from '../../engine/index.ts';
 import { api } from './api.ts';
 import { Icon } from './icons.tsx';
 import { Cost, Err, ICON, LABEL, RES_COLOR, useRun } from './util.tsx';
@@ -14,7 +14,7 @@ export const emptyDraft = (): Draft => ({ give: {}, want: {}, to: [] });
 
 /** Bank and port trades: tap what to give, then tap what to get. */
 export function BankTrade({ code, state, me, canTrade }: { code: string; state: GameState; me: number; canTrade: boolean }) {
-  const [give, setGive] = useState<Resource | null>(null);
+  const [give, setGive] = useState<string | null>(null);
   const [run, err] = useRun();
   const hand = state.players[me].hand;
   return (
@@ -22,7 +22,7 @@ export function BankTrade({ code, state, me, canTrade }: { code: string; state: 
       <h3><Icon name="bank" /> Trade with the bank</h3>
       <p class="muted small">Tap what you give, then tap what you want. The number is how many you give for one.</p>
       <div class="res-row">
-        {RESOURCES.map((r) => {
+        {cardKinds(state).map((r) => {
           const ratio = tradeRatio(state, me, r);
           return (
             <button key={r} class={`res ${give === r ? 'on' : ''}`} data-testid={`bank-give-${r}`} disabled={!canTrade || hand[r] < ratio}
@@ -36,7 +36,7 @@ export function BankTrade({ code, state, me, canTrade }: { code: string; state: 
         <>
           <p class="small">Get one:</p>
           <div class="res-row">
-            {RESOURCES.filter((r) => r !== give).map((r) => (
+            {cardKinds(state).filter((r) => r !== give).map((r) => (
               <button key={r} class="res" data-testid={`bank-get-${r}`} disabled={state.bank[r] < 1} style={{ '--c': RES_COLOR[r] }}
                 onClick={() => run(async () => { await api.command(code, { type: 'bankTrade', give, get: r }); setGive(null); })}>
                 <span class="em">{ICON[r]}</span><span>{LABEL[r]}</span>
@@ -57,7 +57,7 @@ export function Composer(props: { code: string; state: GameState; me: number; dr
   const [run, err] = useRun();
   const hand = state.players[me].hand;
   const others = state.players.filter((p) => p.seat !== me);
-  const bump = (side: 'give' | 'want', r: Resource, d: number) => {
+  const bump = (side: 'give' | 'want', r: string, d: number) => {
     const n = Math.max(0, (draft[side][r] ?? 0) + d);
     if (side === 'give' && n > hand[r]) return;
     const next = { ...draft[side], [r]: n };
@@ -76,7 +76,7 @@ export function Composer(props: { code: string; state: GameState; me: number; dr
   const toggle = (seat: number) => setDraft({ ...draft, to: draft.to.includes(seat) ? draft.to.filter((s) => s !== seat) : [...draft.to, seat] });
   const row = (side: 'give' | 'want') => (
     <div class="res-row">
-      {RESOURCES.map((r) => {
+      {cardKinds(state).map((r) => {
         const n = draft[side][r] ?? 0;
         return (
           <div key={r} class="res-wrap">

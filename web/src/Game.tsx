@@ -3,6 +3,7 @@ import {
   COSTS,
   RESOURCES,
   canAfford,
+  cardKinds,
   handTotal,
   legalCitySpots,
   legalCommands,
@@ -12,7 +13,9 @@ import {
   victoryPoints,
   type Command,
   type DevCard,
+  type GameState,
   type Hand,
+  type ModPending,
   type Pending,
   type Resource,
   type TradeOffer,
@@ -22,11 +25,49 @@ import { Board, type Targets } from './Board.tsx';
 import { Icon, type IconName } from './icons.tsx';
 import { BankTrade, Composer, emptyDraft, Offers, type Draft } from './Trade.tsx';
 import { Cost, Err, ICON, LABEL, prettyLog, RES_COLOR, tileName, useRun } from './util.tsx';
+import { activeWeb, webOwner } from './modules/index.ts';
+import type { BuildItem, ViewProps, WebModule } from './modules/api.ts';
 
 type Tab = 'build' | 'trade' | 'cards' | 'log' | 'chat' | 'admin';
 type Open = Exclude<Pending, { kind: 'discard' }>;
 const openOf = (ps: Pending[]) => ps.find((p): p is Open => p.kind !== 'discard');
-type Mode = 'road' | 'settlement' | 'city' | null;
+/** Selected build item key (base: road/settlement/city; modules: "sea.ship"...), or null. */
+type Mode = string | null;
+const isMod = (p: Pending): p is ModPending => p.kind.includes('.');
+
+const BASE_ITEMS: BuildItem[] = [
+  { key: 'road', label: 'Road', icon: 'road-horizon', cost: COSTS.road, commands: ['placeRoad'] },
+  { key: 'settlement', label: 'House', icon: 'house', cost: COSTS.settlement, commands: ['placeSettlement'] },
+  { key: 'city', label: 'City', icon: 'buildings', cost: COSTS.city, commands: ['placeCity'] },
+  { key: 'devCard', label: 'Dev card', icon: 'cards', cost: COSTS.devCard, command: { type: 'buyDevCard' } },
+];
+
+function buildItems(state: GameState, me: number, mods: WebModule[]): BuildItem[] {
+  const hide = mods.flatMap((m) => m.hideBase ?? []);
+  return [...BASE_ITEMS.filter((i) => !(i.key === 'devCard' && hide.includes('devCard'))), ...mods.flatMap((m) => m.buildItems?.(state, me) ?? [])];
+}
+
+type Spot = { kind: 'vertex' | 'edge' | 'hex'; key: string };
+/** Where on the board a command happens (its vertex/edge/hex field), if anywhere. */
+function spotOf(c: Command): Spot | null {
+  const x = c as Record<string, unknown>;
+  if (typeof x.vertex === 'string') return { kind: 'vertex', key: x.vertex };
+  if (typeof x.edge === 'string') return { kind: 'edge', key: x.edge };
+  if (typeof x.hex === 'string') return { kind: 'hex', key: x.hex };
+  return null;
+}
+/** The starting spot of a move command (its `from` field), if any. */
+function fromOf(state: GameState, c: Command): Spot | null {
+  const f = (c as Record<string, unknown>).from;
+  if (typeof f !== 'string') return null;
+  return { kind: f.includes('|') ? 'edge' : state.board.vertices[f] ? 'vertex' : 'hex', key: f };
+}
+/** Short button text for a command with no picker of its own. */
+function commandLabel(c: Command): string {
+  const { type, ...rest } = c as Record<string, unknown>;
+  const args = Object.values(rest).map((v) => (typeof v === 'object' ? JSON.stringify(v) : String(v))).join(', ');
+  return `${String(type).replace(/^\w+\./, '')}${args ? ` (${args})` : ''}`;
+}
 
 const TAB_ICON: Record<Tab, IconName> = { build: 'hammer', trade: 'swap', cards: 'cards', log: 'list-bullets', chat: 'chat-circle', admin: 'crown' };
 const TAB_LABEL: Record<Tab, string> = { build: 'Build', trade: 'Trade', cards: 'Cards', log: 'Log', chat: 'Chat', admin: 'Admin' };
@@ -73,29 +114,42 @@ export function Game(props: GameProps) {
   const top = anyDiscard ? undefined : openOf(state.pending);
   const freeToAct = state.phase === 'main' && state.hasRolled && state.pending.length === 0;
 
+  const mods = activeWeb(state);
+  const items = me !== null ? buildItems(state, me, mods) : [];
+  // A prompt addressed to me that I can answer now (discards and module prompts may be answered in any order).
+  const promptMine = state.phase === 'main' && me !== null && legal.length > 0 && state.pending.some((p) => p.seat === me);
+  const [from, setFrom] = useState<string | null>(null);
+
   useEffect(() => {
     if (!myTurn || !freeToAct) setMode(null);
   }, [myTurn, freeToAct]);
+  useEffect(() => setFrom(null), [mode, state.seq]);
 
-  // ---- what the board lets me tap ----
-  const targets: Targets = useMemo(() => {
-    if (me === null || over || thinking || busy) return {};
-    if (state.phase === 'setup') {
-      if (!myTurn) return {};
-      return state.setup?.vertex ? { edges: legalRoadSpots(state, me) } : { vertices: legalSettlementSpots(state, me) };
-    }
-    if (top && top.seat === me) {
-      if (top.kind === 'moveRobber') return { hexes: state.board.hexes.filter((h) => h.id !== state.board.robber).map((h) => h.id) };
-      if (top.kind === 'roadBuilding') return { edges: legalRoadSpots(state, me) };
-      return {};
-    }
+  // ---- what the board lets me tap: legal commands that name a board spot ----
+  const tapCmds: Command[] = useMemo(() => {
+    if (me === null || over || thinking || busy) return [];
+    if (state.phase === 'setup') return myTurn ? legal : [];
+    if (promptMine) return legal.filter((c) => spotOf(c));
     if (myTurn && freeToAct && mode) {
-      if (mode === 'road') return canAfford(state.players[me].hand, COSTS.road) ? { edges: legalRoadSpots(state, me) } : {};
-      if (mode === 'settlement') return canAfford(state.players[me].hand, COSTS.settlement) ? { vertices: legalSettlementSpots(state, me) } : {};
-      return canAfford(state.players[me].hand, COSTS.city) ? { vertices: legalCitySpots(state, me) } : {};
+      const it = items.find((i) => i.key === mode);
+      return it?.commands ? legal.filter((c) => it.commands!.includes(c.type)) : [];
     }
-    return {};
-  }, [state, me, myTurn, mode, top, over, freeToAct, thinking, busy]);
+    return [];
+  }, [legal, me, myTurn, mode, over, freeToAct, thinking, busy, promptMine]);
+  // Move commands (with `from`) take two taps: first the piece, then where it goes.
+  const twoStep = tapCmds.some((c) => fromOf(state, c));
+  const picking = twoStep && from === null;
+  const shown = picking ? tapCmds : twoStep ? tapCmds.filter((c) => (c as Record<string, unknown>).from === from) : tapCmds;
+  const targets: Targets = useMemo(() => {
+    const t: Required<Targets> = { vertices: [], edges: [], hexes: [] };
+    for (const c of shown) {
+      const sp = picking ? fromOf(state, c) : spotOf(c);
+      if (!sp) continue;
+      const list = sp.kind === 'vertex' ? t.vertices : sp.kind === 'edge' ? t.edges : t.hexes;
+      if (!list.includes(sp.key)) list.push(sp.key);
+    }
+    return t;
+  }, [shown, picking]);
 
   // Throws on failure, so each caller can show the message beside its own control.
   const sendCmd: Send = async (c) => {
@@ -110,9 +164,17 @@ export function Game(props: GameProps) {
     }
   };
   const send = (c: Command) => run(() => sendCmd(c));
-  const onVertex = (vertex: string) => send(mode === 'city' && state.phase === 'main' ? { type: 'placeCity', vertex } : { type: 'placeSettlement', vertex });
-  const onEdge = (edge: string) => send({ type: 'placeRoad', edge });
-  const onHex = (hex: string) => send({ type: 'moveRobber', hex });
+  const onTap = (kind: Spot['kind'], key: string) => {
+    if (picking) return setFrom(key);
+    const c = shown.find((x) => {
+      const sp = spotOf(x);
+      return sp?.kind === kind && sp.key === key;
+    });
+    if (c) send(c);
+  };
+  const onVertex = (v: string) => onTap('vertex', v);
+  const onEdge = (e: string) => onTap('edge', e);
+  const onHex = (h: string) => onTap('hex', h);
 
   // ---- status line ----
   const mp = me !== null ? state.players[me] : null;
@@ -126,6 +188,12 @@ export function Game(props: GameProps) {
     if (myTurn) status = state.setup!.vertex ? 'Now pick a road next to your new house' : `Pick a spot for your ${ord} house`;
     else status = botName(state.current) ? `${nameOf(state.current)} is thinking…` : `${nameOf(state.current)} is picking a spot for a ${ord} house`;
   } else if (myDiscard?.kind === 'discard') status = `A 7 was rolled! Choose ${myDiscard.count} cards to give up`;
+  else if (promptMine && !anyDiscard && state.pending.some((p) => p.seat === me && isMod(p))) {
+    const p = state.pending.find((x): x is ModPending => x.seat === me && isMod(x))!;
+    status = webOwner(state, p.kind)?.promptText?.(p, true, nameOf(me!)) ?? 'Your move: see the prompt';
+  } else if (top && isMod(top)) {
+    status = webOwner(state, top.kind)?.promptText?.(top, top.seat === me, nameOf(top.seat)) ?? `Waiting for ${nameOf(top.seat)}`;
+  }
   else if (anyDiscard) {
     const w = state.pending.filter((p) => p.kind === 'discard').map((p) => nameOf(p.seat));
     status = `Waiting for ${w.join(' and ')} to give up cards`;
@@ -138,7 +206,8 @@ export function Game(props: GameProps) {
     const what = top.kind === 'moveRobber' ? 'move the robber' : top.kind === 'steal' ? 'take a card' : 'build roads';
     status = botName(top.seat) ? `${nameOf(top.seat)} is thinking…` : `Waiting for ${nameOf(top.seat)} to ${what}`;
   } else if (mode && myTurn) {
-    status = `Tap a glowing spot to build a ${mode === 'settlement' ? 'house' : mode}`;
+    const label = items.find((i) => i.key === mode)?.label.toLowerCase() ?? mode;
+    status = picking ? `Tap the piece to move` : `Tap a glowing spot: ${label}`;
   } else if (myTurn) status = state.hasRolled ? 'Your turn: build, trade, or end your turn' : 'Your turn: roll the dice';
   else status = botName(state.current) ? `${nameOf(state.current)} is thinking…` : `${nameOf(state.current)}'s turn`;
 
@@ -167,8 +236,10 @@ export function Game(props: GameProps) {
     if (last && !robberTiles.current.has(last.seq)) robberTiles.current.set(last.seq, tileName(state.board.hexes.find((h) => h.id === state.board.robber)));
   }
   // A prompt only I can answer (discard, steal, robber, free roads) replaces the Wait button and shrinks the board.
-  const myPrompt = !over && me !== null && (!!myDiscard || (!anyDiscard && !!top && top.seat === me));
-  const tapPrompt =!over && !!top && top.seat === me && top.kind !== 'steal';
+  const myPrompt = !over && me !== null && (!!myDiscard || promptMine || (!anyDiscard && !!top && top.seat === me));
+  const tapPrompt = !over && promptMine && tapCmds.length > 0;
+  const view: ViewProps | null = me !== null ? { state, me, legal, send: sendCmd, nameOf } : null;
+  const hideDev = mods.some((m) => m.hideBase?.includes('devCards'));
   const tabs: Tab[] = me === null ? ['log', 'chat'] : ['build', 'trade', 'cards', 'log', 'chat', ...(isAdmin ? (['admin'] as Tab[]) : [])];
 
   return (
@@ -189,20 +260,20 @@ export function Game(props: GameProps) {
         <aside class="side">
           {me !== null && !over && (
             <div class="side-fixed">
-              {mp && <MyHand state={state} me={me} />}
+              {mp && view && <MyHand view={view} mods={mods} />}
               <div class="actions">
                 {state.phase === 'main' && !myPrompt && <button class="primary big" data-testid="primary-button" disabled={!primary.cmd || busy} onClick={() => primary.cmd && send(primary.cmd)}>
                   <Icon name={primary.icon} size={24} /> {primary.label}
                 </button>}
-                {mode && (
-                  <button data-testid="build-cancel" onClick={() => setMode(null)}>
+                {(mode || from !== null) && (
+                  <button data-testid="build-cancel" onClick={() => { setMode(null); setFrom(null); }}>
                     <Icon name="x" /> Cancel
                   </button>
                 )}
               </div>
               {!tapPrompt && (primary.cmd || state.phase !== 'main') && <Err text={err} />}
               {/* Anything meant for me is pinned here, so it is never hidden behind the tabs. */}
-              <Prompt state={state} me={me} nameOf={nameOf} send={sendCmd} tapErr={tapPrompt ? err : ''} />
+              <Prompt view={view!} tapErr={tapPrompt ? err : ''} />
               <Offers code={code} state={state} me={me} onCounter={counter} />
             </div>
           )}
@@ -215,14 +286,15 @@ export function Game(props: GameProps) {
           </nav>
           <div class="side-scroll">
             <div class="tabpanel" id="tabpanel" role="tabpanel" aria-labelledby={`tabbtn-${tab}`}>
-              {tab === 'build' && me !== null && <BuildSheet state={state} me={me} legal={legal} myTurn={myTurn} freeToAct={freeToAct} mode={mode} setMode={(m) => { setMode(m); }} send={sendCmd} />}
+              {tab === 'build' && me !== null && <BuildSheet state={state} me={me} items={items} legal={legal} myTurn={myTurn} freeToAct={freeToAct} mode={mode} setMode={setMode} send={sendCmd} />}
               {tab === 'trade' && me !== null && (
                 <>
                   <BankTrade code={code} state={state} me={me} canTrade={canTrade} />
                   <Composer code={code} state={state} me={me} draft={draft} setDraft={setDraft} canTrade={canTrade} freeToAct={freeToAct} />
                 </>
               )}
-              {tab === 'cards' && me !== null && <DevCards state={state} me={me} has={has} send={sendCmd} />}
+              {tab === 'cards' && me !== null && !hideDev && <DevCards state={state} me={me} has={has} send={sendCmd} />}
+              {tab === 'cards' && view && mods.map((m) => m.panel && <m.panel key={m.id} {...view} />)}
               {tab === 'log' && <Log room={room} tiles={robberTiles.current} />}
               {tab === 'chat' && <Chat chat={chat} nameOf={nameOf} code={code} canPost={me !== null} />}
               {tab === 'admin' && isAdmin && <Admin code={code} room={room} />}
@@ -264,6 +336,7 @@ function Players({ room }: { room: RoomView }) {
             <div class="badges">
               {state.longestRoad === p.seat && <span class="badge" data-testid={`longest-road-${p.seat}`}><Icon name="road-horizon" size={14} /> Longest road {lr}</span>}
               {state.largestArmy === p.seat && <span class="badge" data-testid={`largest-army-${p.seat}`}><Icon name="sword" size={14} /> Largest army</span>}
+              {activeWeb(state).map((m) => m.playerBadges && <m.playerBadges key={m.id} state={state} seat={p.seat} />)}
             </div>
           </li>
         );
@@ -274,13 +347,14 @@ function Players({ room }: { room: RoomView }) {
 
 // ---- my hand ----------------------------------------------------------------
 
-function MyHand({ state, me }: { state: RoomView['state'] & object; me: number }) {
+function MyHand({ view, mods }: { view: ViewProps; mods: WebModule[] }) {
+  const { state, me } = view;
   const p = state.players[me];
   const total = victoryPoints(state, me, { includeHidden: true });
   return (
     <div class="hand" data-testid="hand">
       <div class="cards">
-        {RESOURCES.map((r) => (
+        {cardKinds(state).map((r) => (
           <span key={r} class={`rcard ${p.hand[r] ? '' : 'zero'}`} style={{ '--c': RES_COLOR[r] }} data-testid={`hand-${r}`}>
             <span class="em">{ICON[r]}</span>
             <b>{p.hand[r]}</b>
@@ -297,22 +371,35 @@ function MyHand({ state, me }: { state: RoomView['state'] & object; me: number }
           </span>
         ))}
       </p>
+      {mods.map((m) => m.handExtra && <m.handExtra key={m.id} {...view} />)}
     </div>
   );
 }
 
 // ---- prompts ----------------------------------------------------------------
 
-function Prompt({ state, me, nameOf, send, tapErr }: { state: NonNullable<RoomView['state']>; me: number; nameOf: (s: number) => string; send: Send; tapErr: string }) {
+function Prompt({ view, tapErr }: { view: ViewProps; tapErr: string }) {
+  const { state, me, nameOf, send, legal } = view;
   const [run, err] = useRun();
   const discards = state.pending.filter((p) => p.kind === 'discard');
   const mine = discards.find((p) => p.seat === me);
-  if (mine?.kind === 'discard') return <DiscardPicker count={mine.count} hand={state.players[me].hand} send={send} />;
+  if (mine?.kind === 'discard') return <DiscardPicker count={mine.count} hand={state.players[me].hand} kinds={cardKinds(state)} send={send} />;
   if (discards.length) {
     return <div class="box" data-testid="prompt-waiting"><Icon name="hourglass" /> Waiting for {discards.map((d) => nameOf(d.seat)).join(' and ')} to give up cards.</div>;
   }
+  // A module prompt addressed to me that I can answer now.
+  const modMine = legal.length ? state.pending.find((p): p is ModPending => p.seat === me && isMod(p)) : undefined;
+  if (modMine) {
+    const w = webOwner(state, modMine.kind);
+    if (w?.prompt) return <w.prompt {...view} pending={modMine} />;
+    return <FallbackPrompt view={view} pending={modMine} tapErr={tapErr} />;
+  }
   const top = openOf(state.pending);
   if (!top) return null;
+  if (isMod(top)) {
+    const text = webOwner(state, top.kind)?.promptText?.(top, top.seat === me, nameOf(top.seat)) ?? `Waiting for ${nameOf(top.seat)}`;
+    return <div class="box" data-testid="prompt-waiting"><Icon name="hourglass" /> {text}</div>;
+  }
   if (top.seat !== me) {
     const what = top.kind === 'moveRobber' ? 'move the robber' : top.kind === 'steal' ? 'take a card' : 'build free roads';
     return <div class="box" data-testid="prompt-waiting"><Icon name="hourglass" /> Waiting for {nameOf(top.seat)} to {what}.</div>;
@@ -334,11 +421,28 @@ function Prompt({ state, me, nameOf, send, tapErr }: { state: NonNullable<RoomVi
   );
 }
 
-function DiscardPicker({ count, hand, send }: { count: number; hand: Hand; send: Send }) {
+/** Used for a module prompt whose module has no picker yet: tap spots on the board, or one button per other command. */
+function FallbackPrompt({ view, pending, tapErr }: { view: ViewProps; pending: ModPending; tapErr: string }) {
+  const [run, err] = useRun();
+  const buttons = view.legal.filter((c) => !spotOf(c));
+  const spots = view.legal.length - buttons.length;
+  return (
+    <div class="box" data-testid="prompt-module">
+      <p><Icon name="hourglass" /> {webOwner(view.state, pending.kind)?.promptText?.(pending, true, view.nameOf(view.me)) ?? pending.kind}</p>
+      {spots > 0 && <p class="small">Tap a glowing spot on the board.</p>}
+      <div class="chips">
+        {buttons.map((c, i) => <button key={i} class="chip" data-testid={`prompt-cmd-${i}`} onClick={() => run(() => view.send(c))}>{commandLabel(c)}</button>)}
+      </div>
+      <Err text={err || tapErr} />
+    </div>
+  );
+}
+
+function DiscardPicker({ count, hand, kinds, send }: { count: number; hand: Hand; kinds: string[]; send: Send }) {
   const [pick, setPick] = useState<Hand>({});
   const [run, err] = useRun();
   const n = handTotal(pick);
-  const bump = (r: Resource, d: number) => {
+  const bump = (r: string, d: number) => {
     const v = (pick[r] ?? 0) + d;
     if (v < 0 || v > hand[r] || (d > 0 && n >= count)) return;
     setPick({ ...pick, [r]: v });
@@ -347,7 +451,7 @@ function DiscardPicker({ count, hand, send }: { count: number; hand: Hand; send:
     <div class="box" data-testid="prompt-discard">
       <h3><Icon name="cards" /> Give up {count} cards ({n} of {count})</h3>
       <div class="res-row">
-        {RESOURCES.map((r) => (
+        {kinds.map((r) => (
           <div key={r} class="res-wrap">
             <button class={`res ${pick[r] ? 'on' : ''}`} data-testid={`discard-add-${r}`} disabled={hand[r] <= (pick[r] ?? 0) || n >= count} style={{ '--c': RES_COLOR[r] }} onClick={() => bump(r, 1)}>
               <span class="em">{ICON[r]}</span><span>{LABEL[r]}</span><b>{pick[r] ?? 0}/{hand[r]}</b>
@@ -366,29 +470,24 @@ function DiscardPicker({ count, hand, send }: { count: number; hand: Hand; send:
 
 // ---- build sheet --------------------------------------------------------------
 
-function BuildSheet(props: { state: NonNullable<RoomView['state']>; me: number; legal: Command[]; myTurn: boolean; freeToAct: boolean; mode: Mode; setMode: (m: Mode) => void; send: Send }) {
+function BuildSheet(props: { state: NonNullable<RoomView['state']>; me: number; items: BuildItem[]; legal: Command[]; myTurn: boolean; freeToAct: boolean; mode: Mode; setMode: (m: Mode) => void; send: Send }) {
   const { state, me, legal, myTurn, freeToAct } = props;
   const [run, err] = useRun();
   const hand = state.players[me].hand;
-  const rows: { key: 'road' | 'settlement' | 'city' | 'devCard'; label: string; icon: IconName; spot: Command['type'] }[] = [
-    { key: 'road', label: 'Road', icon: 'road-horizon', spot: 'placeRoad' },
-    { key: 'settlement', label: 'House', icon: 'house', spot: 'placeSettlement' },
-    { key: 'city', label: 'City', icon: 'buildings', spot: 'placeCity' },
-    { key: 'devCard', label: 'Dev card', icon: 'cards', spot: 'buyDevCard' },
-  ];
   return (
     <div class="box" data-testid="build-sheet">
       <div class="build-grid">
-        {rows.map((r) => {
-          const ok = legal.some((c) => c.type === r.spot);
-          const why = !myTurn ? 'Wait for your turn' : !state.hasRolled ? 'Roll first' : !freeToAct ? 'Finish the open step' : !canAfford(hand, COSTS[r.key]) ? 'Not enough cards' : !ok ? (r.key === 'devCard' ? 'Deck is empty' : 'No place to build') : '';
+        {props.items.map((r) => {
+          const types = r.commands ?? (r.command ? [r.command.type] : []);
+          const ok = legal.some((c) => types.includes(c.type));
+          const why = !myTurn ? 'Wait for your turn' : !state.hasRolled ? 'Roll first' : !freeToAct ? 'Finish the open step' : r.cost && !canAfford(hand, r.cost) ? 'Not enough cards' : !ok ? (r.key === 'devCard' ? 'Deck is empty' : r.command ? 'Not now' : 'No place to build') : '';
           const isOn = props.mode === r.key;
           return (
             <button key={r.key} class={`build ${isOn ? 'on' : ''}`} data-testid={`build-${r.key}`} disabled={!ok}
-              onClick={() => (r.key === 'devCard' ? run(() => props.send({ type: 'buyDevCard' })) : props.setMode(isOn ? null : r.key))}>
+              onClick={() => (r.command ? run(() => props.send(r.command!)) : props.setMode(isOn ? null : r.key))}>
               <Icon name={r.icon} size={26} />
               <span class="bl">{r.label}</span>
-              <Cost hand={COSTS[r.key]} />
+              {r.cost && <Cost hand={r.cost} />}
               {why && <small class="muted">{why}</small>}
             </button>
           );

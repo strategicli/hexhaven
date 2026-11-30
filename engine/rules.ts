@@ -6,8 +6,11 @@ import {
   RESOURCES,
   type Hand,
   type GameState,
-  type Resource,
+  type HouseRules,
 } from './types.ts';
+import { activeModules, moduleById } from './modules/index.ts';
+
+const mods = (state: GameState) => activeModules(state.rules);
 
 export function handTotal(hand: Hand): number {
   return Object.values(hand).reduce((a, b) => a + b, 0);
@@ -30,10 +33,11 @@ function vertexOpen(state: GameState, v: string): boolean {
   return state.board.vertices[v].neighbors.every((n) => !state.buildings[n]);
 }
 
-/** Does `seat` have a road or building that reaches `v` (not blocked by an opponent building)? */
-function reaches(state: GameState, seat: number, v: string): boolean {
+/** Does `seat` have a road or building that reaches `v` (not blocked by an opponent building or a module), for building `edge`? */
+function reaches(state: GameState, seat: number, v: string, edge: string): boolean {
   const b = state.buildings[v];
   if (b) return b.owner === seat;
+  if (mods(state).some((m) => m.blocksVertex?.(state, seat, v, edge))) return false;
   return state.board.vertices[v].edges.some((e) => state.roads[e] === seat);
 }
 
@@ -41,7 +45,7 @@ export function legalSettlementSpots(state: GameState, seat: number): string[] {
   if (pieceCount(state, seat).settlement >= PIECE_LIMITS.settlement && state.phase !== 'setup') return [];
   const setup = state.phase === 'setup';
   return Object.keys(state.board.vertices).filter(
-    (v) => vertexOpen(state, v) && (setup || state.board.vertices[v].edges.some((e) => state.roads[e] === seat)),
+    (v) => vertexOpen(state, v) && (setup || state.board.vertices[v].edges.some((e) => state.roads[e] === seat) || mods(state).some((m) => m.connects?.(state, seat, v))),
   );
 }
 
@@ -60,46 +64,55 @@ export function legalRoadSpots(state: GameState, seat: number): string[] {
   }
   if (pieceCount(state, seat).road >= PIECE_LIMITS.road) return [];
   return Object.entries(state.board.edges)
-    .filter(([e, info]) => !state.roads[e] && info.vertices.some((v) => reaches(state, seat, v)))
+    .filter(([e, info]) => !state.roads[e] && info.vertices.some((v) => reaches(state, seat, v, e)))
     .map(([e]) => e);
 }
 
 /** Best exchange rate for giving `res` to the bank (bank ratio, 3:1 port, 2:1 port). */
-export function tradeRatio(state: GameState, seat: number, res: Resource): number {
+export function tradeRatio(state: GameState, seat: number, res: string): number {
   let best = state.rules.bankRatio;
   for (const port of state.board.ports) {
     if (port.kind !== 'any' && port.kind !== res) continue;
     if (state.board.edges[port.edge].vertices.some((v) => state.buildings[v]?.owner === seat)) best = Math.min(best, port.ratio);
   }
+  for (const m of mods(state)) if (m.tradeRatio) best = m.tradeRatio(state, seat, res, best);
   return best;
 }
 
-/** Longest trail through `seat`'s roads; opponent buildings end a path at that vertex. */
+/**
+ * Longest trail through `seat`'s roads (plus module route edges such as ships, with
+ * module edge weights); opponent buildings, and module blockers, end a path at that vertex.
+ */
 export function longestRoadLength(state: GameState, seat: number): number {
+  const ms = mods(state);
+  const mine = Object.entries(state.roads).filter(([, o]) => o === seat).map(([e]) => e);
+  for (const m of ms) if (m.routeEdges) mine.push(...m.routeEdges(state, seat));
+  const weigher = ms.filter((m) => m.edgeWeight);
+  const weight = (e: string) => (weigher.length ? Math.max(1, ...weigher.map((m) => m.edgeWeight!(state, e))) : 1);
+  const blocker = ms.filter((m) => m.blocksVertex);
   const at = new Map<string, string[]>();
-  for (const [e, o] of Object.entries(state.roads)) {
-    if (o !== seat) continue;
+  for (const e of mine) {
     for (const v of state.board.edges[e].vertices) {
       if (!at.has(v)) at.set(v, []);
       at.get(v)!.push(e);
     }
   }
   const used = new Set<string>();
-  const walk = (v: string, len: number): number => {
+  const walk = (v: string, len: number, from: string | null): number => {
     let best = len;
+    if (from !== null && state.buildings[v] !== undefined && state.buildings[v].owner !== seat) return best;
     for (const e of at.get(v) ?? []) {
       if (used.has(e)) continue;
+      if (from !== null && blocker.some((m) => m.blocksVertex!(state, seat, v, from, e))) continue;
       const [a, b] = state.board.edges[e].vertices;
-      const next = a === v ? b : a;
       used.add(e);
-      const blocked = state.buildings[next] !== undefined && state.buildings[next].owner !== seat;
-      best = Math.max(best, blocked ? len + 1 : walk(next, len + 1));
+      best = Math.max(best, walk(a === v ? b : a, len + weight(e), e));
       used.delete(e);
     }
     return best;
   };
   let best = 0;
-  for (const v of at.keys()) best = Math.max(best, walk(v, 0));
+  for (const v of at.keys()) best = Math.max(best, walk(v, 0, null));
   return best;
 }
 
@@ -109,7 +122,41 @@ export function victoryPoints(state: GameState, seat: number, opts: { includeHid
   if (state.longestRoad === seat) vp += 2;
   if (state.largestArmy === seat) vp += 2;
   if (opts.includeHidden) vp += state.players[seat].dev.vp;
+  for (const m of mods(state)) if (m.vp) vp += m.vp(state, seat, opts);
   return vp;
+}
+
+/** Points `seat` needs to win (house rule, adjusted by modules such as the old boot). */
+export function victoryTarget(state: GameState, seat: number): number {
+  let t = state.rules.victoryPoints;
+  for (const m of mods(state)) if (m.victoryTarget) t = m.victoryTarget(state, seat, t);
+  return t;
+}
+
+/** Cards `seat` may keep when a 7 is rolled. */
+export function discardLimit(state: GameState, seat: number): number {
+  let n = state.rules.discardLimit;
+  for (const m of mods(state)) if (m.discardLimit) n = m.discardLimit(state, seat, n);
+  return n;
+}
+
+/** Every card kind in this game: the five resources, then module cards (commodities, oil). */
+export function cardKinds(state: GameState): string[] {
+  return Object.keys(state.bank);
+}
+
+/** How many of each card kind exist in a game with these rules (bank + all hands). */
+export function cardTotals(rules: HouseRules): Record<string, number> {
+  const out: Record<string, number> = Object.fromEntries(RESOURCES.map((r) => [r, BANK_PER_RESOURCE]));
+  for (const m of activeModules(rules)) Object.assign(out, m.cards);
+  return out;
+}
+
+export const BANK_PER_RESOURCE = 19;
+
+/** Player-facing name of a module id (falls back to the id). */
+export function moduleName(id: string): string {
+  return moduleById(id)?.name ?? id;
 }
 
 /** Opponents the robber on `hex` could rob: a building there, cards in hand, friendly-robber rule. */

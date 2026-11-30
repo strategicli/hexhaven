@@ -10,7 +10,12 @@
 import { generateBaseBoard } from './board.ts';
 import { makeRng, randInt, randomSeed, type Rng } from './rng.ts';
 import {
+  BANK_PER_RESOURCE,
   canAfford,
+  cardKinds,
+  cardTotals,
+  discardLimit,
+  victoryTarget,
   devPlayable,
   handTotal,
   legalCitySpots,
@@ -44,10 +49,22 @@ import {
   type Pending,
   type Resource,
   type TradeOffer,
+  type BaseCommand,
+  type BaseEvent,
+  type Dice,
+  type ModuleId,
 } from './types.ts';
+import { activeModules, moduleById, MODULE_IDS } from './modules/index.ts';
+import type { RulesModule } from './modules/api.ts';
+import { boardFromScenario, SCENARIOS } from './scenarios/index.ts';
 
 export const SEAT_COLORS = ['#d64545', '#3b6fd6', '#e8902e', '#f2f2f2', '#3f9c52', '#8a5a2b'];
-export const BANK_PER_RESOURCE = 19;
+const mods = (state: GameState) => activeModules(state.rules);
+/** The module that owns a prefixed command/event/prompt type ("sea.buildShip" -> sea), if it is on. */
+const ownerOf = (state: GameState, type: string): RulesModule | undefined => {
+  const dot = type.indexOf('.');
+  return dot > 0 ? mods(state).find((m) => m.id === type.slice(0, dot)) : undefined;
+};
 
 export function emptyHand(): Hand {
   return Object.fromEntries(RESOURCES.map((r) => [r, 0]));
@@ -68,8 +85,26 @@ export function createGameEvent(opts: NewGameOptions): GameEvent {
   if (opts.players.length < 2 || opts.players.length > 4) {
     throw new Error('Base game supports 2-4 players');
   }
-  const rules = { ...DEFAULT_RULES, ...opts.rules };
-  const board = generateBaseBoard(opts.seed ?? randomSeed(), { balancedSixEight: rules.balancedSixEight });
+  const asked = opts.rules ?? {};
+  const on = activeModules(asked);
+  const rules: HouseRules = { ...DEFAULT_RULES, ...Object.assign({}, ...on.map((m) => m.rules ?? {})), ...asked };
+  if (on.length) {
+    rules.modules = on.map((m) => m.id as ModuleId);
+    const options: Record<string, boolean | number> = {};
+    for (const m of on) for (const [k, o] of Object.entries(m.options ?? {})) options[m.id + '.' + k] = asked.options?.[m.id + '.' + k] ?? o.default;
+    rules.options = options;
+  } else {
+    delete rules.modules;
+    delete rules.options;
+  }
+  const seed = opts.seed ?? randomSeed();
+  const scenario = rules.scenario ? SCENARIOS[rules.scenario] : undefined;
+  if (rules.scenario && !scenario) throw new Error('Unknown board ' + rules.scenario);
+  if (scenario?.victoryPoints && asked.victoryPoints === undefined) rules.victoryPoints = scenario.victoryPoints;
+  let board = scenario ? boardFromScenario(scenario) : generateBaseBoard(seed, { balancedSixEight: rules.balancedSixEight });
+  // Module boards use their own stream so the base layout for a seed never changes.
+  const rng = makeRng((seed ^ 0x9e3779b9) >>> 0);
+  for (const m of on) if (m.board) board = m.board(board, { rules, rng, players: opts.players.length });
   return {
     type: 'gameCreated',
     board,
@@ -90,22 +125,51 @@ export function decide(
   if (command.type.startsWith('admin.')) {
     res = actor.kind === 'admin' ? decideAdmin(state, command as AdminCommand) : { ok: false, error: 'Only the room admin can do that' };
   } else {
-    res = decideSeat(state, actor.seat, command as Command, rng);
+    const cmd = command as Command;
+    if (state.phase === 'over') return { ok: false, error: 'The game is over' };
+    if (!state.players[actor.seat]) return { ok: false, error: 'No such seat' };
+    const veto = guardError(state, actor.seat, cmd);
+    if (veto) return { ok: false, error: veto };
+    if (cmd.type.includes('.')) {
+      const m = ownerOf(state, cmd.type);
+      if (!m?.decide) return { ok: false, error: 'That rule set is not switched on in this game' };
+      res = m.decide(state, actor.seat, cmd, rng);
+    } else {
+      res = baseDecide(state, actor.seat, cmd as BaseCommand, rng);
+    }
   }
-  return res.ok ? finalize(state, res.events) : res;
+  return res.ok ? finalize(state, res.events, rng) : res;
+}
+
+/** First module veto for this command (guard, or beforeEndTurn for endTurn), or null. */
+function guardError(state: GameState, seat: number, cmd: Command): string | null {
+  for (const m of mods(state)) {
+    const e = m.guard?.(state, seat, cmd) ?? (cmd.type === 'endTurn' ? m.beforeEndTurn?.(state, seat) : null);
+    if (e) return e;
+  }
+  return null;
 }
 
 /** Add the follow-on events any command can trigger: auto-ended Road Building, and the win. */
-function finalize(state: GameState, events: GameEvent[]): DecideResult {
+function finalize(state: GameState, events: GameEvent[], rng: Rng): DecideResult {
   let s = events.reduce<GameState>((st, e) => apply(st, e), state);
   const out = events.slice();
+  const add = (more: GameEvent[] | undefined) => {
+    for (const e of more ?? []) {
+      out.push(e);
+      s = apply(s, e);
+    }
+  };
+  const ms = mods(state);
+  if (events.some((e) => e.type === 'rolled')) for (const m of ms) add(m.afterRoll?.(s, rng));
+  for (const m of ms) if (m.afterCommand) add(m.afterCommand(s, out.slice(), rng));
   const top = s.pending[0];
   if (top?.kind === 'roadBuilding' && legalRoadSpots(s, top.seat).length === 0) {
     const e: GameEvent = { type: 'promptCleared', seat: top.seat, kind: 'roadBuilding' };
     out.push(e);
     s = apply(s, e);
   }
-  if (s.phase === 'main' && victoryPoints(s, s.current, { includeHidden: true }) >= s.rules.victoryPoints) {
+  if (s.phase === 'main' && victoryPoints(s, s.current, { includeHidden: true }) >= victoryTarget(s, s.current)) {
     out.push({ type: 'won', seat: s.current });
   }
   return { ok: true, events: out };
@@ -114,11 +178,13 @@ function finalize(state: GameState, events: GameEvent[]): DecideResult {
 const OFF_TURN = new Set(['discard', 'offerTrade', 'respondTrade', 'confirmTrade', 'cancelTrade']);
 const isResource = (r: unknown) => (RESOURCES as readonly unknown[]).includes(r);
 
-function cleanHand(h: Hand | undefined): Hand | null {
+/** A hand of known card kinds (resources plus module cards), whole non-negative counts; null if bad. */
+function cleanHand(state: GameState, h: Hand | undefined): Hand | null {
   if (!h || typeof h !== 'object') return null;
+  const kinds = cardKinds(state);
   const out: Hand = {};
   for (const [k, n] of Object.entries(h)) {
-    if (!isResource(k) || !Number.isInteger(n) || n < 0) return null;
+    if (!kinds.includes(k) || !Number.isInteger(n) || n < 0) return null;
     if (n > 0) out[k] = n;
   }
   return out;
@@ -135,12 +201,10 @@ function pick<T>(rng: Rng, weights: Record<string, number>): T {
   throw new Error('empty draw');
 }
 
-function decideSeat(state: GameState, me: number, cmd: Command, rng: Rng): DecideResult {
+function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): DecideResult {
   const fail = (error: string): DecideResult => ({ ok: false, error });
   const ok = (...events: GameEvent[]): DecideResult => ({ ok: true, events });
-  if (state.phase === 'over') return fail('The game is over');
   const p = state.players[me];
-  if (!p) return fail('No such seat');
   if (!OFF_TURN.has(cmd.type) && me !== state.current) return fail('Not your turn');
   const n = state.players.length;
 
@@ -179,8 +243,9 @@ function decideSeat(state: GameState, me: number, cmd: Command, rng: Rng): Decid
       if (state.hasRolled) return fail('Already rolled this turn');
       if (busy) return fail('Finish the current prompt first');
       const white: [number, number] = state.forcedDice ?? [randInt(rng, 1, 6), randInt(rng, 1, 6)];
-      const total = white[0] + white[1];
-      return ok({ type: 'rolled', seat: me, dice: { white, total }, gains: production(state, total) });
+      let dice: Dice = { white, total: white[0] + white[1] };
+      for (const m of mods(state)) if (m.dice) dice = m.dice(state, dice, rng);
+      return ok({ type: 'rolled', seat: me, dice, gains: production(state, dice.total) });
     }
     case 'endTurn': {
       const bad = needFree();
@@ -192,7 +257,7 @@ function decideSeat(state: GameState, me: number, cmd: Command, rng: Rng): Decid
     case 'discard': {
       const pr = mine('discard');
       if (!pr) return fail('Nothing to discard');
-      const cards = cleanHand(cmd.cards);
+      const cards = cleanHand(state, cmd.cards);
       if (!cards || handTotal(cards) !== pr.count) return fail(`Discard exactly ${pr.count} cards`);
       if (!canAfford(p.hand, cards)) return fail("You don't have those cards");
       return ok({ type: 'discarded', seat: me, cards });
@@ -287,7 +352,8 @@ function decideSeat(state: GameState, me: number, cmd: Command, rng: Rng): Decid
     case 'bankTrade': {
       const bad = needFree();
       if (bad) return fail(bad);
-      if (!isResource(cmd.give) || !isResource(cmd.get) || cmd.give === cmd.get) return fail('Pick two different resources');
+      const kinds = cardKinds(state);
+      if (!kinds.includes(cmd.give) || !kinds.includes(cmd.get) || cmd.give === cmd.get) return fail('Pick two different resources');
       const ratio = tradeRatio(state, me, cmd.give);
       if (p.hand[cmd.give] < ratio) return fail(`You need ${ratio} ${cmd.give} for that`);
       if (state.bank[cmd.get] < 1) return fail(`The bank is out of ${cmd.get}`);
@@ -298,8 +364,8 @@ function decideSeat(state: GameState, me: number, cmd: Command, rng: Rng): Decid
     case 'offerTrade': {
       const bad = needFree();
       if (bad) return fail(bad);
-      const give = cleanHand(cmd.give);
-      const want = cleanHand(cmd.want);
+      const give = cleanHand(state, cmd.give);
+      const want = cleanHand(state, cmd.want);
       if (!give || !want || handTotal(give) === 0 || handTotal(want) === 0) return fail('A trade needs something on both sides');
       if (Object.keys(give).some((r) => want[r])) return fail("Don't trade a resource for itself");
       if (!canAfford(p.hand, give)) return fail("You don't have those cards");
@@ -348,8 +414,20 @@ function decideSeat(state: GameState, me: number, cmd: Command, rng: Rng): Decid
 }
 
 /** Keep only known house rules, with numbers clamped to sane ranges. Null if a value has the wrong type. */
-function sanitizeRules(input: Partial<HouseRules>): Partial<HouseRules> | null {
+function sanitizeRules(input: Partial<HouseRules>, state?: GameState): Partial<HouseRules> | null {
   const out: Partial<HouseRules> = {};
+  if (input.modules !== undefined || input.scenario !== undefined) return null; // fixed once the game starts
+  if (input.options !== undefined) {
+    const known = optionSpecs(state ? mods(state) : []);
+    if (typeof input.options !== 'object' || input.options === null) return null;
+    const o: Record<string, boolean | number> = {};
+    for (const [k, v] of Object.entries(input.options)) {
+      const spec = known[k];
+      if (!spec || typeof v !== typeof spec.default) return null;
+      o[k] = typeof v === 'number' ? Math.min(spec.max ?? v, Math.max(spec.min ?? v, Math.round(v))) : v;
+    }
+    out.options = o;
+  }
   const num = (k: 'victoryPoints' | 'discardLimit' | 'bankRatio', lo: number, hi: number) => {
     const v = input[k];
     if (v === undefined) return true;
@@ -375,8 +453,8 @@ function decideAdmin(state: GameState, command: AdminCommand): DecideResult {
       return { ok: true, events: [{ type: 'admin.diceForced', dice: command.dice }] };
     case 'admin.setHand': {
       if (!state.players[command.seat]) return { ok: false, error: 'No such seat' };
-      if (!cleanHand(command.hand)) return { ok: false, error: 'Hands hold whole numbers of known resources' };
-      for (const r of RESOURCES) {
+      if (!cleanHand(state, command.hand)) return { ok: false, error: 'Hands hold whole numbers of known resources' };
+      for (const r of cardKinds(state)) {
         const want = command.hand[r] ?? state.players[command.seat].hand[r];
         const delta = want - state.players[command.seat].hand[r];
         if (want < 0 || delta > state.bank[r]) return { ok: false, error: `Bank can't cover ${r}` };
@@ -384,7 +462,7 @@ function decideAdmin(state: GameState, command: AdminCommand): DecideResult {
       return { ok: true, events: [{ type: 'admin.handSet', seat: command.seat, hand: command.hand }] };
     }
     case 'admin.setRules': {
-      const rules = sanitizeRules(command.rules);
+      const rules = sanitizeRules(command.rules, state);
       return rules ? { ok: true, events: [{ type: 'admin.rulesSet', rules }] } : { ok: false, error: 'Bad house rule value' };
     }
     case 'admin.setCurrent':
@@ -416,7 +494,8 @@ export function production(state: GameState, total: number): Record<number, Hand
       hand[res] = (hand[res] ?? 0) + (b.kind === 'city' ? 2 : 1);
     }
   }
-  for (const res of RESOURCES) {
+  for (const m of mods(state)) m.production?.(state, total, owed);
+  for (const res of cardKinds(state)) {
     const seats = Object.keys(owed).filter((s) => owed[+s][res]);
     const need = seats.reduce((a, s) => a + owed[+s][res], 0);
     if (need <= state.bank[res]) continue;
@@ -454,12 +533,13 @@ function dropPending(s: GameState, pred: (p: Pending) => boolean): void {
 
 export function apply(state: GameState | null, event: GameEvent): GameState {
   if (event.type === 'gameCreated') {
-    return {
+    const totals = cardTotals(event.rules);
+    const s: GameState = {
       phase: 'setup',
       rules: { ...event.rules },
       board: structuredClone(event.board),
-      players: event.players.map((p) => ({ ...p, hand: emptyHand(), dev: emptyDev(), devNew: emptyDev(), played: emptyDev() })),
-      bank: Object.fromEntries(RESOURCES.map((r) => [r, BANK_PER_RESOURCE])),
+      players: event.players.map((p) => ({ ...p, hand: Object.fromEntries(Object.keys(totals).map((k) => [k, 0])), dev: emptyDev(), devNew: emptyDev(), played: emptyDev() })),
+      bank: totals,
       devDeck: { ...DEV_DECK },
       current: 0,
       turn: 0,
@@ -477,7 +557,10 @@ export function apply(state: GameState | null, event: GameEvent): GameState {
       offers: [],
       nextOffer: 1,
       winner: null,
+      ext: {},
     };
+    for (const m of activeModules(s.rules)) m.init?.(s);
+    return s;
   }
   if (!state) throw new Error(`Event ${event.type} before gameCreated`);
   // Copy-on-write: the board's static geometry is shared between states; a
@@ -494,8 +577,16 @@ export function apply(state: GameState | null, event: GameEvent): GameState {
     offers: state.offers.map((o) => ({ ...o, responses: { ...o.responses } })),
     setup: state.setup ? { ...state.setup } : null,
     seq: state.seq + 1,
+    // ponytail: deep-copies all module state per event; per-module copy-on-write if replay gets slow
+    ext: Object.keys(state.ext).length ? structuredClone(state.ext) : {},
   };
+  if (event.type.includes('.') && !event.type.startsWith('admin.')) ownerOf(s, event.type)?.apply?.(s, event);
+  else baseApply(s, event as BaseEvent);
+  for (const m of mods(s)) m.after?.(s, event);
+  return s;
+}
 
+function baseApply(s: GameState, event: BaseEvent): void {
   switch (event.type) {
     case 'rolled': {
       s.dice = event.dice;
@@ -505,7 +596,7 @@ export function apply(state: GameState | null, event: GameEvent): GameState {
       if (event.dice.total === 7) {
         for (const p of s.players) {
           const total = handTotal(p.hand);
-          if (total > s.rules.discardLimit) s.pending.push({ kind: 'discard', seat: p.seat, count: Math.floor(total / 2) });
+          if (total > discardLimit(s, p.seat)) s.pending.push({ kind: 'discard', seat: p.seat, count: Math.floor(total / 2) });
         }
         s.pending.push({ kind: 'moveRobber', seat: event.seat });
       }
@@ -668,8 +759,9 @@ export function apply(state: GameState | null, event: GameEvent): GameState {
     case 'admin.pendingCleared':
       s.pending = [];
       break;
+    case 'gameCreated':
+      break;
   }
-  return s;
 }
 
 export function replay(events: GameEvent[]): GameState | null {
@@ -681,7 +773,7 @@ export function replay(events: GameEvent[]): GameState | null {
 // ---- legal commands (bots, UI hints) ----------------------------------------
 
 /** A few ways to shed `count` cards: most-plentiful first, least first, fixed order. */
-function discardOptions(hand: Hand, count: number): Hand[] {
+function discardOptions(hand: Hand, count: number, kinds: string[]): Hand[] {
   const take = (order: string[]) => {
     const left = { ...hand };
     const cards: Hand = {};
@@ -696,9 +788,9 @@ function discardOptions(hand: Hand, count: number): Hand[] {
     }
     return cards;
   };
-  const byCount = [...RESOURCES].sort((a, b) => hand[b] - hand[a]);
+  const byCount = [...kinds].sort((a, b) => hand[b] - hand[a]);
   const out: Hand[] = [];
-  for (const order of [byCount, [...byCount].reverse(), [...RESOURCES]]) {
+  for (const order of [byCount, [...byCount].reverse(), [...kinds]]) {
     const c = take(order);
     if (!out.some((o) => JSON.stringify(o) === JSON.stringify(c))) out.push(c);
   }
@@ -711,11 +803,18 @@ function discardOptions(hand: Hand, count: number): Hand[] {
  * Every entry passes decide() (the sim asserts this).
  */
 export function legalCommands(state: GameState, seat: number): Command[] {
-  if (state.phase === 'over') return [];
+  if (state.phase === 'over' || !state.players[seat]) return [];
+  const out = baseLegal(state, seat);
+  const ms = mods(state);
+  for (const m of ms) if (m.legal) out.push(...m.legal(state, seat));
+  return ms.length ? out.filter((c) => !guardError(state, seat, c)) : out;
+}
+
+function baseLegal(state: GameState, seat: number): Command[] {
   const p = state.players[seat];
   const out: Command[] = [];
   const dsc = state.pending.find((x) => x.kind === 'discard' && x.seat === seat);
-  if (dsc?.kind === 'discard') for (const cards of discardOptions(p.hand, dsc.count)) out.push({ type: 'discard', cards });
+  if (dsc?.kind === 'discard') for (const cards of discardOptions(p.hand, dsc.count, cardKinds(state))) out.push({ type: 'discard', cards });
   if (seat !== state.current) return out;
 
   if (state.phase === 'setup') {
@@ -762,9 +861,10 @@ export function legalCommands(state: GameState, seat: number): Command[] {
   if (afford('city')) for (const vertex of legalCitySpots(state, seat)) out.push({ type: 'placeCity', vertex });
   if (afford('devCard') && DEV_CARDS.some((c) => state.devDeck[c] > 0)) out.push({ type: 'buyDevCard' });
   devPlays();
-  for (const give of RESOURCES) {
+  const kinds = cardKinds(state);
+  for (const give of kinds) {
     if (p.hand[give] < tradeRatio(state, seat, give)) continue;
-    for (const get of RESOURCES) if (get !== give && state.bank[get] > 0) out.push({ type: 'bankTrade', give, get });
+    for (const get of kinds) if (get !== give && state.bank[get] > 0) out.push({ type: 'bankTrade', give, get });
   }
   out.push({ type: 'endTurn' });
   return out;
@@ -789,6 +889,14 @@ const CARD_NAMES: Record<DevCard, string> = {
 
 /** One plain-English log line. `before` is the state the event was applied to. */
 export function describe(event: GameEvent, before: GameState | null): string {
+  if (event.type.includes('.') && !event.type.startsWith('admin.')) {
+    const m = before ? ownerOf(before, event.type) : undefined;
+    return m?.describe?.(event, before) ?? event.type;
+  }
+  return baseDescribe(event as BaseEvent, before);
+}
+
+function baseDescribe(event: BaseEvent, before: GameState | null): string {
   const name = (seat: number) => before?.players[seat]?.name ?? `Seat ${seat + 1}`;
   switch (event.type) {
     case 'gameCreated':
@@ -849,4 +957,77 @@ export function describe(event: GameEvent, before: GameState | null): string {
     case 'admin.pendingCleared':
       return 'Admin cleared the waiting prompts';
   }
+}
+
+// ---- the base game as a module ----------------------------------------------
+
+/**
+ * The base game in module shape. The core dispatches unprefixed commands and events
+ * here; prefixed ones ("sea.*") go to their module. Optional modules then layer
+ * their hooks on top (see engine/modules/api.ts).
+ */
+export const BASE: RulesModule = {
+  id: 'base',
+  name: 'Base game',
+  blurb: 'Roads, houses, cities, development cards, the robber and trading.',
+  group: 'expansion',
+  decide: (state, seat, cmd, rng) => baseDecide(state, seat, cmd as BaseCommand, rng),
+  apply: (s, e) => baseApply(s, e as BaseEvent),
+  legal: baseLegal,
+  describe: (e, before) => baseDescribe(e as BaseEvent, before),
+};
+
+/** Every option the given modules declare, keyed "id.key". */
+export function optionSpecs(ms: readonly RulesModule[]): Record<string, NonNullable<RulesModule['options']>[string]> {
+  const out: Record<string, NonNullable<RulesModule['options']>[string]> = {};
+  for (const m of ms) for (const [k, o] of Object.entries(m.options ?? {})) out[`${m.id}.${k}`] = o;
+  return out;
+}
+
+/**
+ * Clean room settings chosen in the lobby (before the game starts): known modules with
+ * their requirements, a known scenario, declared options, sane base numbers. Throws a
+ * player-readable message if something is wrong.
+ */
+export function sanitizeRoomRules(input: unknown): Partial<HouseRules> {
+  if (!input || typeof input !== 'object') return {};
+  const r = input as Partial<HouseRules>;
+  const out: Partial<HouseRules> = {};
+  const { modules, scenario, options, ...base } = r;
+  if (Object.keys(base).length) {
+    const clean = sanitizeRules(base);
+    if (!clean) throw new Error('Bad house rule value');
+    Object.assign(out, clean);
+    // Rooms have always allowed short games (tests use 2 points); the in-game admin range is narrower.
+    if (typeof base.victoryPoints === 'number') out.victoryPoints = Math.min(30, Math.max(2, Math.round(base.victoryPoints)));
+  }
+  if (modules !== undefined) {
+    if (!Array.isArray(modules) || modules.some((m) => !MODULE_IDS.includes(m))) throw new Error('Unknown rule set');
+    const on = MODULE_IDS.filter((id) => modules.includes(id));
+    for (const id of on) {
+      const missing = moduleById(id)!.requires?.find((need) => !on.includes(need));
+      if (missing) throw new Error(`${moduleById(id)!.name} needs ${moduleById(missing)!.name} switched on`);
+    }
+    if (on.length) out.modules = on;
+  }
+  if (scenario !== undefined && scenario !== null && scenario !== '') {
+    const sc = SCENARIOS[String(scenario)];
+    if (!sc) throw new Error('Unknown board');
+    const missing = sc.requires?.find((need) => !out.modules?.includes(need));
+    if (missing) throw new Error(`That board needs ${moduleById(missing)!.name} switched on`);
+    out.scenario = String(scenario);
+  }
+  if (options !== undefined) {
+    const known = optionSpecs(activeModules(out));
+    if (!options || typeof options !== 'object') throw new Error('Bad option');
+    const o: Record<string, boolean | number> = {};
+    for (const [k, v] of Object.entries(options)) {
+      const spec = known[k];
+      if (!spec) continue; // option of a module that is off: drop it quietly
+      if (typeof v !== typeof spec.default) throw new Error(`Bad value for ${spec.label}`);
+      o[k] = typeof v === 'number' ? Math.min(spec.max ?? v, Math.max(spec.min ?? v, Math.round(v))) : v;
+    }
+    if (Object.keys(o).length) out.options = o;
+  }
+  return out;
 }

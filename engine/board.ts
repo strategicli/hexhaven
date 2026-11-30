@@ -5,7 +5,7 @@
 // offsets below. Shared corners get identical keys, so no float rounding and no
 // duplicate vertices. An edge key is its two vertex keys, sorted, joined by "|".
 
-import type { Board, EdgeInfo, Hex, Port, Resource, Terrain, VertexInfo } from './types.ts';
+import type { Board, EdgeInfo, Hex, ModuleId, Port, Resource, Terrain, VertexInfo } from './types.ts';
 import { makeRng, shuffle, type Rng } from './rng.ts';
 
 const CORNERS: readonly [number, number][] = [
@@ -164,4 +164,39 @@ export function generateBaseBoard(seed: number, options: BoardOptions = {}): Boa
 
   const desert = hexes.find((h) => h.terrain === 'desert')!;
   return { hexes, vertices, edges, ports, robber: desert.id };
+}
+
+// ---- fixed boards (scenarios) -------------------------------------------------
+
+/** A hand-made board stored as JSON in engine/scenarios. See docs/EXPANSIONS.md "Scenario boards". */
+export interface Scenario {
+  id: string;
+  /** Player-facing name. */
+  name: string;
+  blurb?: string;
+  /** Rule sets that must be on to use this board (e.g. ["sea"]). */
+  requires?: ModuleId[];
+  /** Allowed player counts, inclusive. */
+  players?: [number, number];
+  /** Points to win on this board, unless the room set its own. */
+  victoryPoints?: number;
+  /** Every tile, sea included. terrain is any terrain id; number null/absent for none. */
+  hexes: { q: number; r: number; terrain: Terrain; number?: number | null }[];
+  /** Harbors: on side 0-5 of a tile (side i joins corner i and i+1, clockwise from the top corner). */
+  ports: { q: number; r: number; side: number; kind: Resource | 'any' }[];
+  /** Starting robber tile "q,r"; default the first desert, else off the board. */
+  robber?: string;
+  /** Module data copied into board.ext (e.g. { sea: { pirate: "3,-1", fog: [...] } }). */
+  ext?: Record<string, unknown>;
+}
+
+export function boardFromScenario(sc: Scenario): Board {
+  const hexes: Hex[] = sc.hexes.map((h) => ({ id: hexId(h.q, h.r), q: h.q, r: h.r, terrain: h.terrain, number: h.number ?? null }));
+  const { vertices, edges } = buildGraph(hexes);
+  const ports: Port[] = sc.ports.map((p) => {
+    const c = hexCornerKeys(p.q, p.r);
+    return { edge: edgeKey(c[p.side], c[(p.side + 1) % 6]), kind: p.kind, ratio: p.kind === 'any' ? 3 : 2 };
+  });
+  const robber = sc.robber ?? hexes.find((h) => h.terrain === 'desert')?.id ?? '';
+  return { hexes, vertices, edges, ports, robber, ...(sc.ext ? { ext: structuredClone(sc.ext) } : {}) };
 }

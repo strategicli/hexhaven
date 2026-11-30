@@ -206,3 +206,10 @@ input { background: #0f1d27; width: 100%; }
   .hand { padding: 6px; gap: 2px; }
   .actions .big { min-height: 48px; }
 }
+
+/* Lobby game-rules box */
+.rules-group { border: 1px solid var(--line, #444); border-radius: var(--radius); padding: 6px 10px; display: flex; flex-direction: column; gap: 6px; }
+.rules-group legend { font-weight: 700; padding: 0 4px; }
+.home label.check, label.check { flex-direction: row; align-items: center; gap: 10px; min-height: 44px; }
+label.check input[type='checkbox'] { width: 22px; height: 22px; flex: none; }
+label.check.sub { margin-left: 32px; min-height: 36px; }

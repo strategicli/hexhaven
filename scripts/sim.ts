@@ -2,11 +2,16 @@
 // with random trades, admin interventions and undos, asserting invariants after
 // every event.
 //   node scripts/sim.ts [--games 200] [--steps 6000] [--seed 1] [--replay-every 40]
+//                       [--modules sea,knights]   every game uses exactly these rule sets
+//                       [--mix]                   every game uses a random mix of rule sets
+// Rule-set games also run each module's check() invariant and pick module commands often.
 
 import { parseArgs } from 'node:util';
 import {
   apply,
-  BANK_PER_RESOURCE,
+  activeModules,
+  cardKinds,
+  cardTotals,
   COSTS,
   canAfford,
   createGameEvent,
@@ -24,12 +29,16 @@ import {
   RESOURCES,
   tradeRatio,
   victoryPoints,
+  victoryTarget,
+  MODULE_IDS,
+  SCENARIOS,
   type Actor,
   type AdminCommand,
   type Command,
   type GameEvent,
   type GameState,
-  type Resource,
+  type HouseRules,
+  type ModuleId,
   type Rng,
 } from '../engine/index.ts';
 
@@ -39,8 +48,12 @@ const { values } = parseArgs({
     steps: { type: 'string', default: '6000' }, // decisions per game before we give up
     seed: { type: 'string', default: '1' },
     'replay-every': { type: 'string', default: '40' },
+    modules: { type: 'string', default: '' },
+    mix: { type: 'boolean', default: false },
   },
 });
+const fixedModules = values.modules ? (values.modules.split(',') as ModuleId[]) : [];
+for (const m of fixedModules) if (!MODULE_IDS.includes(m)) throw new Error(`unknown module ${m}`);
 const games = Number(values.games);
 const maxSteps = Number(values.steps);
 const replayEvery = Number(values['replay-every']);
@@ -54,10 +67,15 @@ const stats: Record<string, number> = {};
 const bump = (k: string) => (stats[k] = (stats[k] ?? 0) + 1);
 
 function check(state: GameState, log: GameEvent[], ctx: string): void {
-  for (const r of RESOURCES) {
+  const totals = cardTotals(state.rules);
+  for (const r of cardKinds(state)) {
     const held = state.players.reduce((a, p) => a + p.hand[r], 0);
-    if (held + state.bank[r] !== BANK_PER_RESOURCE) throw new Error(`${ctx}: ${r} not conserved`);
+    if (held + state.bank[r] !== totals[r]) throw new Error(`${ctx}: ${r} not conserved`);
     if (state.bank[r] < 0 || state.players.some((p) => p.hand[r] < 0)) throw new Error(`${ctx}: negative ${r}`);
+  }
+  for (const m of activeModules(state.rules)) {
+    const bad = m.check?.(state);
+    if (bad) throw new Error(`${ctx}: ${m.id}: ${bad}`);
   }
   let devTotal = 0;
   for (const c of DEV_CARDS) {
@@ -87,7 +105,7 @@ function check(state: GameState, log: GameEvent[], ctx: string): void {
   if (state.seq !== log.length) throw new Error(`${ctx}: seq ${state.seq} != log ${log.length}`);
   if (state.phase === 'over') {
     if (state.winner === null || state.winner === undefined) throw new Error(`${ctx}: over without a winner`);
-    if (victoryPoints(state, state.winner, { includeHidden: true }) < state.rules.victoryPoints) throw new Error(`${ctx}: winner has too few VP`);
+    if (victoryPoints(state, state.winner, { includeHidden: true }) < victoryTarget(state, state.winner)) throw new Error(`${ctx}: winner has too few VP`);
   }
 }
 
@@ -98,6 +116,9 @@ function botMove(state: GameState, seat: number, rng: Rng): Command {
   const legal = legalCommands(state, seat);
   if (!legal.length) throw new Error(`seat ${seat} has no legal command (phase ${state.phase}, pending ${JSON.stringify(state.pending)})`);
   const of = (t: Command['type']) => legal.filter((c) => c.type === t);
+  // Rule-set commands get picked often so every module is exercised.
+  const modCmds = legal.filter((c) => c.type.includes('.'));
+  if (modCmds.length && rng() < 0.35) return pickOne(rng, modCmds);
   if (state.phase === 'setup' || state.pending.length || !state.hasRolled) {
     const knight = of('playKnight');
     if (!state.pending.length && state.phase === 'main' && knight.length && rng() < 0.3) return knight[0];
@@ -117,7 +138,7 @@ function botMove(state: GameState, seat: number, rng: Rng): Command {
   if (roads.length && (spots === 0 || rng() < 0.3) && rng() < 0.8) return pickOne(rng, roads);
   // Bank trade toward the thing we want most.
   const target = Object.values(state.buildings).some((b) => b.owner === seat && b.kind === 'settlement') ? COSTS.city : COSTS.settlement;
-  const missing = RESOURCES.filter((r) => (p.hand[r] ?? 0) < (target[r] ?? 0));
+  const missing: string[] = RESOURCES.filter((r) => (p.hand[r] ?? 0) < (target[r] ?? 0));
   const trades = of('bankTrade').filter((c) => c.type === 'bankTrade' && missing.includes(c.get) && p.hand[c.give] - tradeRatio(state, seat, c.give) >= (target[c.give] ?? 0));
   if (trades.length && rng() < 0.7) return pickOne(rng, trades);
   return of('endTurn')[0];
@@ -166,12 +187,19 @@ let cur: () => GameState = () => {
 
 for (let g = 0; g < games; g++) {
   const rng = makeRng(Math.floor(master() * 2 ** 32));
-  const players = 2 + Math.floor(rng() * 3);
-  let log: GameEvent[] = [createGameEvent({ players: Array.from({ length: players }, (_, i) => ({ name: `P${i}` })), seed: g })];
+  const rules: Partial<HouseRules> = {};
+  const modules = values.mix ? MODULE_IDS.filter(() => rng() < 0.3) : fixedModules;
+  if (modules.length) rules.modules = modules;
+  const boards = Object.values(SCENARIOS).filter((sc) => sc.requires?.length && sc.requires.every((m) => modules.includes(m)));
+  if (boards.length && rng() < 0.5) rules.scenario = pickOne(rng, boards).id;
+  const [lo, hi] = (rules.scenario && SCENARIOS[rules.scenario].players) || [2, 4];
+  const players = lo + Math.floor(rng() * (hi - lo + 1));
+  for (const m of modules) bump(`mod:${m}`);
+  let log: GameEvent[] = [createGameEvent({ players: Array.from({ length: players }, (_, i) => ({ name: `P${i}` })), seed: g, rules })];
   let state = apply(null, log[0]);
   cur = () => state;
   let step = 0;
-  const ctx = () => `game ${g} step ${step} (seed ${values.seed})`;
+  const ctx = () => `game ${g} step ${step} (seed ${values.seed}${modules.length ? `, modules ${modules.join('+')}` : ''})`;
 
   /** Decide + apply one command; checks invariants after every event. */
   const run = (actor: Actor, cmd: Command | AdminCommand, mustWork = false): boolean => {
@@ -210,8 +238,8 @@ for (let g = 0; g < games; g++) {
         randomTrade(state, rng, run);
         continue;
       }
-      const discarder = state.pending.find((x) => x.kind === 'discard');
-      const seat = discarder ? discarder.seat : state.current;
+      // Whoever the first open prompt waits on acts (discards and module prompts can be off-turn).
+      const seat = state.pending[0]?.seat ?? state.current;
       const cmd = botMove(state, seat, rng);
       // legalCommands is a promise: sample-check that all of it passes decide().
       if (step % 8 === 0) {
@@ -233,5 +261,7 @@ for (let g = 0; g < games; g++) {
 
 const ms = performance.now() - t0;
 console.log(`sim: ${won}/${games} games reached a winner, ${failures} invariant failures, ${eventsTotal} events, ${ms.toFixed(0)} ms`);
+const modStats = Object.keys(stats).filter((k) => (k.includes('.') && !k.startsWith('admin.')) || k.startsWith('mod:')).sort();
+if (modStats.length) console.log(`  rule sets: ${modStats.map((k) => `${k} ${stats[k]}`).join(', ')}`);
 console.log(`  coverage: ${['rolled', 'settlementBuilt', 'cityBuilt', 'devBought', 'devPlayed', 'robberMoved', 'stolen', 'discarded', 'bankTraded', 'trade completed', 'trade countered', 'undo'].map((k) => `${k} ${stats[k] ?? 0}`).join(', ')}`);
 process.exit(won === games && failures === 0 ? 0 : 1);

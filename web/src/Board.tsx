@@ -1,4 +1,5 @@
-import { hexCornerKeys, latticeToPixel, type GameState } from '../../engine/index.ts';
+import { hexCenter, hexCornerKeys, latticeToPixel, type GameState } from '../../engine/index.ts';
+import { activeWeb } from './modules/index.ts';
 
 const SIZE = 50;
 const TERRAIN_FILL: Record<string, string> = {
@@ -27,6 +28,13 @@ export function Board({ state, targets, onVertex, onEdge, onHex }: { state: Game
   const pad = SIZE * 1.1;
   const vb = [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) - Math.min(...xs) + 2 * pad, Math.max(...ys) - Math.min(...ys) + 2 * pad];
   const color = (seat: number) => state.players[seat]?.color ?? '#000';
+  const mods = activeWeb(state);
+  const fill = (terrain: string) => TERRAIN_FILL[terrain] ?? mods.find((m) => m.terrains?.[terrain])?.terrains?.[terrain].fill ?? '#888';
+  const center = (id: string): [number, number] => {
+    const [q, r] = id.split(',').map(Number);
+    return px(hexCenter(q, r).join(','));
+  };
+  const layer = { state, px, center, size: SIZE };
 
   return (
     <svg class="board" viewBox={vb.join(' ')} role="img" aria-label="Game board">
@@ -85,6 +93,7 @@ export function Board({ state, targets, onVertex, onEdge, onHex }: { state: Game
           <rect x="30" y="8" width="2" height="10" fill="#5a8a3a" rx="1" />
           <rect x="26" y="11" width="6" height="2" fill="#5a8a3a" rx="1" />
         </pattern>
+        {mods.map((m) => m.svgDefs && <m.svgDefs key={m.id} />)}
       </defs>
       <rect x={vb[0]} y={vb[1]} width={vb[2]} height={vb[3]} fill="url(#hh-water)" rx={SIZE / 2} />
       {board.ports.map((p) => {
@@ -109,7 +118,7 @@ export function Board({ state, targets, onVertex, onEdge, onHex }: { state: Game
         const red = h.number === 6 || h.number === 8;
         return (
           <g key={h.id}>
-            <polygon points={pts.map((p) => p.join(',')).join(' ')} fill={TERRAIN_FILL[h.terrain]} class="hex" />
+            <polygon points={pts.map((p) => p.join(',')).join(' ')} fill={fill(h.terrain)} class="hex" data-terrain={h.terrain} />
             {h.number !== null && (
               <>
                 <circle cx={cx} cy={cy} r={SIZE * 0.36} class="token" />
@@ -130,6 +139,7 @@ export function Board({ state, targets, onVertex, onEdge, onHex }: { state: Game
         const pts = hexCornerKeys(h.q, h.r).map(px);
         return <polygon key={id} points={pts.map((p) => p.join(",")).join(" ")} class="target-hex" data-testid={`hex-${id}`} onClick={() => onHex?.(id)} />;
       })}
+      {mods.map((m) => m.boardUnder && <m.boardUnder key={m.id} {...layer} />)}
       {Object.entries(state.roads).map(([e, owner]) => {
         const [a, b] = e.split("|").map(px);
         return (
@@ -145,6 +155,7 @@ export function Board({ state, targets, onVertex, onEdge, onHex }: { state: Game
         const pts = [[-9, 10], [-9, -2], [0, -11], [9, -2], [9, 10]].map(([dx, dy]) => `${x + dx * k},${y + dy * k}`).join(" ");
         return <polygon key={v} points={pts} fill={color(b.owner)} class={b.kind === "city" ? "piece city" : "piece"} data-testid={`building-${v}`} />;
       })}
+      {mods.map((m) => m.boardOver && <m.boardOver key={m.id} {...layer} />)}
       {targets?.edges?.map((e) => {
         const [a, b] = e.split("|").map(px);
         return (

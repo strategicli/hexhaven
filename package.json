@@ -21,7 +21,8 @@
     "sim:bots:quick": "node scripts/botsim.ts --quick",
     "smoke": "node scripts/smoke.ts",
     "e2e": "playwright test",
-    "check": "npm run typecheck && npm test && npm run sim && npm run sim:bots:quick && npm run smoke"
+    "check": "npm run typecheck && npm test && npm run sim && npm run sim:mods && npm run sim:bots:quick && npm run smoke",
+    "sim:mods": "node scripts/sim.ts --games 150 --mix"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
