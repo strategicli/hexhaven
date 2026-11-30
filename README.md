@@ -7,6 +7,8 @@ admin-adjustable.
 **Status:** M0 (skeleton) and M1 (complete base-game rules engine) are done. The playable UI is M2. See [PLAN.md](PLAN.md) for the
 full plan, architecture and milestones.
 
+Starting another game? [REUSE.md](REUSE.md) lists the parts you can copy.
+
 ## Stack
 - `engine/`: pure TypeScript, event-sourced rules (`decide` → events → `apply`). Shared by
   server and web.
