@@ -50,6 +50,7 @@ export interface ResultPlayer {
 /** The hub's result for a finished game, or null if nobody has won or no family member played. */
 export function resultFor(state: GameState | null, seats: SeatRow[]): ResultPlayer[] | null {
   if (!state || state.winner === undefined || state.winner === null) return null;
+  if (seats.some((s) => s.bot)) return null; // computer games never go on the family board
   const players = seats
     .filter((s) => typeof s.person === 'number')
     .map((s) => ({ personId: s.person as number, outcome: s.seat === state.winner ? ('win' as const) : ('loss' as const) }));

@@ -106,6 +106,19 @@ export function createApp(opts: AppOptions) {
     return { ok: true };
   });
 
+  // Computer players: add (admin, before start), remove (admin, before start), wake.
+  route('POST', '/api/rooms/:code/bots', async (req, _res, p, url) => {
+    const b = await readJson(req);
+    return rooms.addBot(p.code, tokenOf(req, url), String(b.level ?? ''));
+  });
+
+  route('DELETE', '/api/rooms/:code/bots/:seat', async (req, _res, p, url) => {
+    await rooms.removeBot(p.code, tokenOf(req, url), Number(p.seat));
+    return { ok: true };
+  });
+
+  route('POST', '/api/rooms/:code/bots/run', async (req, _res, p, url) => ({ moves: await rooms.nudgeBots(p.code, tokenOf(req, url)) }));
+
   route('POST', '/api/rooms/:code/undo', async (req, _res, p, url) => {
     const b = await readJson(req);
     await rooms.undo(p.code, tokenOf(req, url), Number(b.count ?? 1));

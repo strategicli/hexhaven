@@ -25,6 +25,7 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS chat_room_id ON chat (room, id)`,
   `ALTER TABLE seats ADD COLUMN IF NOT EXISTS person INTEGER`,
   `ALTER TABLE events ADD COLUMN IF NOT EXISTS batch INTEGER`,
+  `ALTER TABLE seats ADD COLUMN IF NOT EXISTS bot TEXT`,
 ];
 
 const isUnique = (e: unknown) => (e as { code?: string })?.code === '23505';
@@ -66,8 +67,8 @@ export class PgStore implements Store {
   }
 
   async seats(code: string): Promise<SeatRow[]> {
-    const rows = await this.q('SELECT seat, name, color, token, admin, person FROM seats WHERE room = $1 ORDER BY seat', [code]);
-    return rows.map((r) => ({ seat: Number(r.seat), name: String(r.name), color: String(r.color), token: (r.token as string | null) ?? null, admin: Number(r.admin), person: r.person == null ? null : Number(r.person) }));
+    const rows = await this.q('SELECT seat, name, color, token, admin, person, bot FROM seats WHERE room = $1 ORDER BY seat', [code]);
+    return rows.map((r) => ({ seat: Number(r.seat), name: String(r.name), color: String(r.color), token: (r.token as string | null) ?? null, admin: Number(r.admin), person: r.person == null ? null : Number(r.person), bot: r.bot == null ? null : String(r.bot) }));
   }
 
   async events(code: string): Promise<EventRow[]> {
@@ -84,7 +85,7 @@ export class PgStore implements Store {
     try {
       await this.tx([
         ['INSERT INTO rooms (code, name, created, rules) VALUES ($1, $2, $3, $4)', [room.code, room.name, room.created, room.rules]],
-        ['INSERT INTO seats (room, seat, name, color, token, admin, person) VALUES ($1, $2, $3, $4, $5, $6, $7)', [room.code, host.seat, host.name, host.color, host.token, host.admin, host.person ?? null]],
+        ['INSERT INTO seats (room, seat, name, color, token, admin, person, bot) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [room.code, host.seat, host.name, host.color, host.token, host.admin, host.person ?? null, host.bot ?? null]],
       ]);
       return true;
     } catch (e) {
@@ -96,7 +97,7 @@ export class PgStore implements Store {
   async addSeat(code: string, s: SeatRow) {
     try {
       await this.tx([
-        ['INSERT INTO seats (room, seat, name, color, token, admin, person) VALUES ($1, $2, $3, $4, $5, $6, $7)', [code, s.seat, s.name, s.color, s.token, s.admin, s.person ?? null]],
+        ['INSERT INTO seats (room, seat, name, color, token, admin, person, bot) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [code, s.seat, s.name, s.color, s.token, s.admin, s.person ?? null, s.bot ?? null]],
         [BUMP, [code]],
       ]);
       return true;
@@ -120,6 +121,21 @@ export class PgStore implements Store {
       ['UPDATE seats SET admin = $1 WHERE room = $2 AND seat = $3', [admin ? 1 : 0, code, seat]],
       [BUMP, [code]],
     ]);
+  }
+
+  async removeBotSeat(code: string, seat: number) {
+    const rows = await this.q(
+      `WITH d AS (DELETE FROM seats WHERE room = $1 AND seat = $2 AND bot IS NOT NULL RETURNING seat)
+       UPDATE rooms SET version = version + 1 WHERE code = $1 AND EXISTS (SELECT 1 FROM d) RETURNING code`,
+      [code, seat],
+    );
+    if (rows.length !== 1) return false;
+    await this.tx([
+      ['UPDATE seats SET seat = -seat WHERE room = $1 AND seat > $2', [code, seat]],
+      ['UPDATE seats SET seat = -seat - 1 WHERE room = $1 AND seat < 0', [code]],
+      [BUMP, [code]],
+    ]);
+    return true;
   }
 
   async appendEvents(code: string, rows: EventRow[], revert: number[] = []) {
@@ -154,7 +170,7 @@ export class PgStore implements Store {
       ['INSERT INTO rooms (code, name, created, rules) VALUES ($1, $2, $3, $4)', [code, d.room.name, d.room.created, d.room.rules]],
     ];
     for (const s of d.seats) {
-      queries.push(['INSERT INTO seats (room, seat, name, color, token, admin, person) VALUES ($1, $2, $3, $4, $5, $6, $7)', [code, s.seat, s.name, s.color, s.token, s.admin, s.person ?? null]]);
+      queries.push(['INSERT INTO seats (room, seat, name, color, token, admin, person, bot) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [code, s.seat, s.name, s.color, s.token, s.admin, s.person ?? null, s.bot ?? null]]);
     }
     for (const e of d.events) {
       queries.push(['INSERT INTO events (room, seq, ts, actor, json, reverted, batch) VALUES ($1, $2, $3, $4, $5, $6, $7)', [code, e.seq, e.ts, e.actor, e.json, e.reverted, e.batch ?? null]]);

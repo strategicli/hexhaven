@@ -17,12 +17,17 @@ import {
   type Command,
   type GameEvent,
   type GameState,
+  makeRng,
+  randomSeed,
   type HouseRules,
 } from '../engine/index.ts';
+import { BOT_LEVELS, nextBotMove, type BotLevel } from '../engine/bots.ts';
 import type { ChatRow, EventRow, SeatRow, Store } from './store.ts';
 import { resultFor, type FamilyMember, type ResultsSink } from './family.ts';
 
 export const MAX_SEATS = 4;
+/** Hard cap on computer moves made inside one request (a safety net, a real game never gets near it). */
+export const MAX_BOT_ACTIONS = 500;
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const RETRIES = 5;
 
@@ -43,6 +48,10 @@ export interface LogLine {
   ts: number;
   text: string;
   actor: string;
+  /** Seat that acted (a person, an admin or a computer), or null for room-level lines. */
+  seat: number | null;
+  /** True when a computer player made this move, so the client can pace its animation. */
+  bot: boolean;
   reverted: boolean;
 }
 
@@ -51,7 +60,7 @@ export interface RoomView {
   name: string;
   version: number;
   started: boolean;
-  seats: { seat: number; name: string; color: string; admin: boolean; claimed: boolean }[];
+  seats: { seat: number; name: string; color: string; admin: boolean; claimed: boolean; bot: BotLevel | null }[];
   rules: Partial<HouseRules>;
   state: GameState | null;
   log: LogLine[];
@@ -163,6 +172,7 @@ export class Rooms {
     const tok = token();
     return this.withRetry(code, async (r) => {
       // A family member already seated here (say, on another device) gets their seat back.
+      if (r.seats.some((s) => s.seat === seat && s.bot)) throw new HttpError(409, 'Seat is not available');
       const mine = family ? r.seats.find((s) => s.person === family.id && s.token) : undefined;
       if (mine) return { token: mine.token!, seat: mine.seat };
       if (seat !== undefined) {
@@ -174,7 +184,7 @@ export class Rooms {
       if (r.seats.length >= MAX_SEATS) throw new HttpError(409, 'Room is full');
       if (r.seats.some((s) => s.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, 'Name already taken');
       const next = r.seats.length;
-      const ok = await this.store.addSeat(r.code, { seat: next, name, color: SEAT_COLORS[next], token: tok, admin: 0, person: family?.id ?? null });
+      const ok = await this.store.addSeat(r.code, { seat: next, name, color: freeColor(r.seats), token: tok, admin: 0, person: family?.id ?? null });
       return ok ? { token: tok, seat: next } : CONFLICT;
     });
   }
@@ -188,12 +198,85 @@ export class Rooms {
     this.cache.delete(r.code);
   }
 
+  // ---- computer players ----
+
+  /** Admin adds a computer player to the next open seat, before the game starts. */
+  async addBot(code: string, tok: string, level: string): Promise<{ seat: number; name: string }> {
+    const me = await this.auth(code, tok);
+    if (!me.admin) throw new HttpError(403, 'Admin only');
+    if (!(BOT_LEVELS as readonly string[]).includes(level)) throw new HttpError(400, 'Level must be easy, medium or hard');
+    return this.withRetry(code, async (r) => {
+      if (r.state) throw new HttpError(409, 'Game already started');
+      if (r.seats.length >= MAX_SEATS) throw new HttpError(409, 'Room is full');
+      const label = level[0].toUpperCase() + level.slice(1);
+      let name = `Computer (${label})`;
+      for (let n = 2; r.seats.some((s) => s.name === name); n++) name = `Computer ${n} (${label})`;
+      const next = r.seats.length;
+      const ok = await this.store.addSeat(r.code, { seat: next, name, color: freeColor(r.seats), token: token(), admin: 0, person: null, bot: level });
+      return ok ? { seat: next, name } : CONFLICT;
+    });
+  }
+
+  /** Admin removes a computer player before the game starts; later seats move down. */
+  async removeBot(code: string, tok: string, seat: number): Promise<void> {
+    const me = await this.auth(code, tok);
+    if (!me.admin) throw new HttpError(403, 'Admin only');
+    await this.withRetry(code, async (r) => {
+      if (r.state) throw new HttpError(409, 'Game already started');
+      if (!r.seats.some((s) => s.seat === seat && s.bot)) throw new HttpError(404, 'No computer player in that seat');
+      return (await this.store.removeBotSeat(r.code, seat)) ? true : CONFLICT;
+    });
+  }
+
+  /**
+   * Let the computer players move until a person has to act. Serverless-safe: no timers,
+   * the loop lives inside the request that changed the game. Each move is appended as its
+   * own batch (one admin undo step per computer move). Stops at the game's end, when
+   * nobody computer-controlled can act, or after MAX_BOT_ACTIONS moves.
+   */
+  async runBots(code: string): Promise<number> {
+    let r = await this.load(code);
+    if (!r.seats.some((s) => s.bot)) return 0;
+    const rng = makeRng(randomSeed());
+    let moves = 0;
+    let conflicts = 0;
+    while (moves < MAX_BOT_ACTIONS) {
+      const bots = new Map<number, BotLevel>(r.seats.filter((s) => s.bot).map((s) => [s.seat, s.bot as BotLevel]));
+      if (!r.state || r.state.phase === 'over') break;
+      const mv = nextBotMove(r.state, bots, rng);
+      if (!mv) break;
+      const res = decide(r.state, { kind: 'seat', seat: mv.seat }, mv.command, rng);
+      if (!res.ok) break; // bots only propose legal moves; if state moved under us, stop rather than spin
+      const rows = await this.append(r, `bot:${mv.seat}`, res.events);
+      if (rows === CONFLICT) {
+        if (++conflicts > RETRIES) break;
+        this.cache.delete(r.code);
+        r = await this.load(r.code);
+        continue;
+      }
+      for (const row of rows) {
+        r.events.push(row);
+        fold(r, row);
+      }
+      r.version++;
+      moves++;
+    }
+    this.cache.delete(r.code);
+    return moves;
+  }
+
+  /** Any seated player can wake the computers (e.g. after an admin undo of a computer move). */
+  async nudgeBots(code: string, tok: string): Promise<number> {
+    await this.auth(code, tok);
+    return this.runBots(code);
+  }
+
   // ---- game ----
 
   private async append(r: Loaded, actor: string, events: StoredEvent[], revert: number[] = []) {
     let seq = r.events.length;
     const rows = events.map((ev) => ({ seq: ++seq, ts: Date.now(), actor, json: JSON.stringify(ev), reverted: 0, batch: r.events.length + 1 }));
-    return (await this.store.appendEvents(r.code, rows, revert)) ? undefined : CONFLICT;
+    return (await this.store.appendEvents(r.code, rows, revert)) ? rows : CONFLICT;
   }
 
   async start(code: string, tok: string, seed?: number): Promise<void> {
@@ -205,6 +288,7 @@ export class Rooms {
       const ev = createGameEvent({ players: r.seats.map((s) => ({ name: s.name, color: s.color })), rules: r.rules, seed });
       return this.append(r, `admin:${me.seat}`, [ev]);
     });
+    await this.runBots(code); // a computer may hold the first setup seat
   }
 
   async command(code: string, tok: string, command: Command | AdminCommand): Promise<void> {
@@ -218,6 +302,7 @@ export class Rooms {
       if (!res.ok) throw new HttpError(422, res.error);
       return this.append(r, `${actor.kind}:${me.seat}`, res.events);
     });
+    await this.runBots(code);
     await this.report(code, false);
   }
 
@@ -244,6 +329,7 @@ export class Rooms {
   private async report(code: string, afterUndo: boolean): Promise<void> {
     if (!this.results) return;
     const r = await this.load(code);
+    if (r.seats.some((s) => s.bot)) return; // games with a computer player never count on the family board
     if (!r.seats.some((s) => typeof s.person === 'number')) return;
     const matchId = `hexhaven-${r.code}`;
     const players = resultFor(r.state, r.seats);
@@ -268,7 +354,7 @@ export class Rooms {
       version: 1,
       exportedAt: new Date().toISOString(),
       room: { code: r.code, name: r.name, rules: r.rules },
-      seats: r.seats.map((s) => ({ seat: s.seat, name: s.name, color: s.color, admin: !!s.admin })),
+      seats: r.seats.map((s) => ({ seat: s.seat, name: s.name, color: s.color, admin: !!s.admin, bot: s.bot ?? null })),
       events: r.events.map((e) => ({ seq: e.seq, ts: e.ts, actor: e.actor, reverted: !!e.reverted, batch: e.batch ?? null, event: JSON.parse(e.json) })),
       chat: chat.map(({ ts, seat, text }) => ({ ts, seat, text })),
     };
@@ -289,8 +375,9 @@ export class Rooms {
         room: { code, name: clean(file.room.name, 40) || 'Imported game', created: Date.now(), rules: JSON.stringify(file.room.rules ?? {}) },
         seats: file.seats.map((s) => ({
           seat: s.seat, name: clean(s.name, 24), color: s.color,
-          token: s.seat === claimSeat ? tok : null,
+          token: s.seat === claimSeat ? tok : s.bot ? token() : null,
           admin: s.seat === claimSeat ? 1 : 0,
+          bot: s.bot && (BOT_LEVELS as readonly string[]).includes(s.bot) ? s.bot : null,
         })),
         events: file.events.map((e, n) => ({ seq: n + 1, ts: e.ts, actor: e.actor, json: JSON.stringify(e.event), reverted: e.reverted ? 1 : 0, batch: e.batch ?? null })),
         chat: file.chat.map((c) => ({ ts: c.ts, seat: c.seat, text: clean(c.text, 500) })),
@@ -303,22 +390,30 @@ export class Rooms {
 
 const CONFLICT = Symbol('conflict');
 
+/** First seat colour nobody has taken (seats can be removed, so index alone could collide). */
+function freeColor(seats: SeatRow[]): string {
+  return SEAT_COLORS.find((c) => !seats.some((s) => s.color === c)) ?? SEAT_COLORS[seats.length % SEAT_COLORS.length];
+}
+
+/** Fold one stored row into the room's state and log lines. */
+function fold(room: Loaded, row: EventRow): void {
+  const ev = JSON.parse(row.json) as StoredEvent;
+  const who = /^(?:seat|admin|bot):(\d+)$/.exec(row.actor);
+  const line = { seq: row.seq, ts: row.ts, actor: row.actor, seat: who ? Number(who[1]) : null, bot: row.actor.startsWith('bot:') };
+  if (ev.type === 'meta.undo') {
+    const undone = room.log.filter((l) => ev.seqs.includes(l.seq)).map((l) => l.text);
+    room.log.push({ ...line, reverted: false, text: `Admin undid: ${undone.join(' / ')}` });
+    return;
+  }
+  room.log.push({ ...line, reverted: !!row.reverted, text: describe(ev, room.state) });
+  if (!row.reverted) room.state = apply(room.state, ev);
+}
+
 /** Replay all non-reverted events into state and log lines. */
 function rebuild(room: Loaded): void {
-  let state: GameState | null = null;
-  const log: LogLine[] = [];
-  for (const row of room.events) {
-    const ev = JSON.parse(row.json) as StoredEvent;
-    if (ev.type === 'meta.undo') {
-      const undone = log.filter((l) => ev.seqs.includes(l.seq)).map((l) => l.text);
-      log.push({ seq: row.seq, ts: row.ts, actor: row.actor, reverted: false, text: `Admin undid: ${undone.join(' / ')}` });
-      continue;
-    }
-    log.push({ seq: row.seq, ts: row.ts, actor: row.actor, reverted: !!row.reverted, text: describe(ev, state) });
-    if (!row.reverted) state = apply(state, ev);
-  }
-  room.state = state;
-  room.log = log;
+  room.state = null;
+  room.log = [];
+  for (const row of room.events) fold(room, row);
 }
 
 function toView(r: Loaded): RoomView {
@@ -327,7 +422,7 @@ function toView(r: Loaded): RoomView {
     name: r.name,
     version: r.version,
     started: r.state !== null,
-    seats: r.seats.map((s) => ({ seat: s.seat, name: s.name, color: s.color, admin: !!s.admin, claimed: s.token !== null })),
+    seats: r.seats.map((s) => ({ seat: s.seat, name: s.name, color: s.color, admin: !!s.admin, claimed: s.token !== null, bot: (s.bot as BotLevel | null) ?? null })),
     rules: r.rules,
     state: r.state,
     log: r.log,
@@ -339,7 +434,7 @@ export interface ExportFile {
   version: 1;
   exportedAt: string;
   room: { code: string; name: string; rules: Partial<HouseRules> };
-  seats: { seat: number; name: string; color: string; admin: boolean }[];
+  seats: { seat: number; name: string; color: string; admin: boolean; bot?: string | null }[];
   events: { seq: number; ts: number; actor: string; reverted: boolean; batch?: number | null; event: StoredEvent }[];
   chat: { ts: number; seat: number; text: string }[];
 }

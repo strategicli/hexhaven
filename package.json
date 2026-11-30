@@ -17,8 +17,10 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"engine/**/*.test.ts\" \"server/**/*.test.ts\"",
     "sim": "node scripts/sim.ts",
+    "sim:bots": "node scripts/botsim.ts",
+    "sim:bots:quick": "node scripts/botsim.ts --quick",
     "smoke": "node scripts/smoke.ts",
-    "check": "npm run typecheck && npm test && npm run sim && npm run smoke"
+    "check": "npm run typecheck && npm test && npm run sim && npm run sim:bots:quick && npm run smoke"
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.10.2",

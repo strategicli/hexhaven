@@ -44,6 +44,7 @@ export class SqliteStore implements Store {
     const ecols = this.db.prepare('PRAGMA table_info(events)').all() as { name: string }[];
     if (!ecols.some((c) => c.name === 'batch')) this.db.exec('ALTER TABLE events ADD COLUMN batch INTEGER');
     if (!cols.some((c) => c.name === 'person')) this.db.exec('ALTER TABLE seats ADD COLUMN person INTEGER');
+    if (!cols.some((c) => c.name === 'bot')) this.db.exec('ALTER TABLE seats ADD COLUMN bot TEXT');
   }
 
   private tx<T>(fn: () => T): T {
@@ -63,8 +64,8 @@ export class SqliteStore implements Store {
   }
 
   private insertSeat(code: string, s: SeatRow) {
-    this.db.prepare('INSERT INTO seats (room, seat, name, color, token, admin, person) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(code, s.seat, s.name, s.color, s.token, s.admin, s.person ?? null);
+    this.db.prepare('INSERT INTO seats (room, seat, name, color, token, admin, person, bot) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(code, s.seat, s.name, s.color, s.token, s.admin, s.person ?? null, s.bot ?? null);
   }
 
   async getRoom(code: string) {
@@ -77,7 +78,7 @@ export class SqliteStore implements Store {
   }
 
   async seats(code: string) {
-    return this.db.prepare('SELECT seat, name, color, token, admin, person FROM seats WHERE room = ? ORDER BY seat').all(code) as unknown as SeatRow[];
+    return this.db.prepare('SELECT seat, name, color, token, admin, person, bot FROM seats WHERE room = ? ORDER BY seat').all(code) as unknown as SeatRow[];
   }
 
   async events(code: string) {
@@ -126,6 +127,18 @@ export class SqliteStore implements Store {
     this.tx(() => {
       this.db.prepare('UPDATE seats SET admin = ? WHERE room = ? AND seat = ?').run(admin ? 1 : 0, code, seat);
       this.bump(code);
+    });
+  }
+
+  async removeBotSeat(code: string, seat: number) {
+    return this.tx(() => {
+      const n = Number(this.db.prepare('DELETE FROM seats WHERE room = ? AND seat = ? AND bot IS NOT NULL').run(code, seat).changes);
+      if (n !== 1) return false;
+      // Two steps so no two rows ever share a seat number mid-update.
+      this.db.prepare('UPDATE seats SET seat = -seat WHERE room = ? AND seat > ?').run(code, seat);
+      this.db.prepare('UPDATE seats SET seat = -seat - 1 WHERE room = ? AND seat < 0').run(code);
+      this.bump(code);
+      return true;
     });
   }
 
