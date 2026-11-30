@@ -166,7 +166,9 @@ export function Game(props: GameProps) {
     const last = [...room.log].reverse().find((l) => !l.reverted && l.text.endsWith(' moved the robber'));
     if (last && !robberTiles.current.has(last.seq)) robberTiles.current.set(last.seq, tileName(state.board.hexes.find((h) => h.id === state.board.robber)));
   }
-  const tapPrompt = !over && !!top && top.seat === me && top.kind !== 'steal';
+  // A prompt only I can answer (discard, steal, robber, free roads) replaces the Wait button and shrinks the board.
+  const myPrompt = !over && me !== null && (!!myDiscard || (!anyDiscard && !!top && top.seat === me));
+  const tapPrompt =!over && !!top && top.seat === me && top.kind !== 'steal';
   const tabs: Tab[] = me === null ? ['log', 'chat'] : ['build', 'trade', 'cards', 'log', 'chat', ...(isAdmin ? (['admin'] as Tab[]) : [])];
 
   return (
@@ -180,7 +182,7 @@ export function Game(props: GameProps) {
         )}
       </div>
       <Players room={room} />
-      <div class={`main ${thinking ? 'locked' : ''}`}>
+      <div class={`main ${thinking ? 'locked' : ''} ${myPrompt || state.offers.some((o) => me !== null && (o.to.includes(me) || o.from === me)) ? 'prompting' : ''}`}>
         <section class="board-wrap">
           <Board state={state} targets={targets} onVertex={onVertex} onEdge={onEdge} onHex={onHex} />
         </section>
@@ -189,7 +191,7 @@ export function Game(props: GameProps) {
             <div class="side-fixed">
               {mp && <MyHand state={state} me={me} />}
               <div class="actions">
-                {state.phase === 'main' && <button class="primary big" data-testid="primary-button" disabled={!primary.cmd || busy} onClick={() => primary.cmd && send(primary.cmd)}>
+                {state.phase === 'main' && !myPrompt && <button class="primary big" data-testid="primary-button" disabled={!primary.cmd || busy} onClick={() => primary.cmd && send(primary.cmd)}>
                   <Icon name={primary.icon} size={24} /> {primary.label}
                 </button>}
                 {mode && (
@@ -198,7 +200,10 @@ export function Game(props: GameProps) {
                   </button>
                 )}
               </div>
-              {!tapPrompt && <Err text={err} />}
+              {!tapPrompt && (primary.cmd || state.phase !== 'main') && <Err text={err} />}
+              {/* Anything meant for me is pinned here, so it is never hidden behind the tabs. */}
+              <Prompt state={state} me={me} nameOf={nameOf} send={sendCmd} tapErr={tapPrompt ? err : ''} />
+              <Offers code={code} state={state} me={me} onCounter={counter} />
             </div>
           )}
           <nav class="tabs" role="tablist">
@@ -209,12 +214,6 @@ export function Game(props: GameProps) {
             ))}
           </nav>
           <div class="side-scroll">
-            {me !== null && !over && (
-              <>
-                <Prompt state={state} me={me} nameOf={nameOf} send={sendCmd} tapErr={tapPrompt ? err : ''} />
-                <Offers code={code} state={state} me={me} onCounter={counter} />
-              </>
-            )}
             <div class="tabpanel" id="tabpanel" role="tabpanel" aria-labelledby={`tabbtn-${tab}`}>
               {tab === 'build' && me !== null && <BuildSheet state={state} me={me} legal={legal} myTurn={myTurn} freeToAct={freeToAct} mode={mode} setMode={(m) => { setMode(m); }} send={sendCmd} />}
               {tab === 'trade' && me !== null && (

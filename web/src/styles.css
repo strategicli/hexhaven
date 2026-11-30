@@ -88,7 +88,10 @@ input { background: #0f1d27; width: 100%; }
 .side > * { flex: none; }
 /* Hand and the main button never scroll away; only the tab content scrolls. */
 .side { overflow: hidden; }
-.side-fixed { display: flex; flex-direction: column; gap: 8px; }
+.side-fixed { display: flex; flex-direction: column; gap: 8px; flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.side-fixed > * { flex: none; }
+/* A prompt or offer for me is open: give the board less room so it is fully visible. */
+.main.prompting .board-wrap { height: min(100vw, 32dvh); }
 .side-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
 .side-scroll > * { flex: none; }
 .tabpanel { display: flex; flex-direction: column; gap: 8px; }
@@ -99,7 +102,7 @@ input { background: #0f1d27; width: 100%; }
 
 @media (min-width: 900px) {
   .main { flex-direction: row; }
-  .board-wrap { flex: 1 1 auto; height: auto; padding: 8px; }
+  .board-wrap, .main.prompting .board-wrap { flex: 1 1 auto; height: auto; padding: 8px; }
   .side { flex: 0 0 400px; border-radius: 0; }
   .players li { flex: 1 0 150px; }
 }
