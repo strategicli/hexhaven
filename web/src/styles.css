@@ -132,12 +132,14 @@ input { background: #0f1d27; width: 100%; }
 /* hand */
 .hand { background: #0f1d27; border-radius: var(--radius); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 .cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-.rcard { display: flex; flex-direction: column; align-items: center; padding: 4px 2px; border-radius: 8px; background: var(--c); color: #fff; line-height: 1.15; }
+/* picture beside the count, word underneath: keeps the hand short so phones keep room for the panel */
+.rcard { display: grid; grid-template-columns: auto auto; justify-content: center; align-items: center; column-gap: 4px; padding: 4px 2px; border-radius: 8px; background: var(--c); color: #fff; line-height: 1.15; }
 .rcard.zero { opacity: 0.4; }
-.rcard .em { font-size: 1.3em; }
+.rcard small { grid-column: 1 / -1; text-align: center; }
+.rcard-img { width: 22px; height: auto; aspect-ratio: 2 / 3; border-radius: 3px; box-shadow: 0 1px 2px #0006; }
 .rcard b { font-size: 1.25rem; }
 .rcard small { font-size: 0.7rem; }
-.hand-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); }
+.hand-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--muted); }
 .devtag { color: var(--accent); }
 
 .actions { display: flex; gap: 8px; }
@@ -148,7 +150,9 @@ input { background: #0f1d27; width: 100%; }
 .res-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .res-wrap { position: relative; }
 .res { width: 100%; min-height: 64px; padding: 4px 2px; flex-direction: column; gap: 0; background: var(--c); border: 2px solid transparent; color: #fff; font-size: 0.72rem; line-height: 1.2; }
-.res .em { font-size: 1.35rem; }
+.res .em { display: flex; }
+.res-img { width: 1.5em; height: 1.5em; vertical-align: middle; }
+.res .res-img { width: 30px; height: 30px; }
 .res b { font-size: 0.95rem; min-height: 1.1em; }
 .res.on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
 .mini { position: absolute; top: -14px; right: -12px; min-height: 44px; width: 44px; padding: 0; background: none; border: none; }
@@ -162,6 +166,9 @@ input { background: #0f1d27; width: 100%; }
 .cost-item { white-space: nowrap; }
 
 .devrow { display: flex; gap: 10px; align-items: center; }
+.devcard-img { width: 48px; height: auto; aspect-ratio: 2 / 3; flex: none; border-radius: 5px; box-shadow: 0 1px 3px #0008; }
+.back-img { width: 22px; height: auto; aspect-ratio: 2 / 3; border-radius: 3px; }
+.trophy-img { align-self: center; width: 112px; height: 112px; }
 
 .offers { display: flex; flex-direction: column; gap: 8px; }
 .card-box { background: #3a3a1a; border: 2px solid var(--accent); border-radius: var(--radius); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
@@ -178,16 +185,22 @@ input { background: #0f1d27; width: 100%; }
 
 /* board */
 .hex { stroke: #f3e7c9; stroke-width: 2.5; }
-.token { fill: #f6ecd2; stroke: #3b2f1a; stroke-width: 2; }
-.token-num { font-size: 21px; font-weight: 800; text-anchor: middle; dominant-baseline: central; fill: #1a1a1a; pointer-events: none; }
+.token-num { font-size: 21px; font-weight: 800; paint-order: stroke; stroke: #fbf3df; stroke-width: 3px; text-anchor: middle; dominant-baseline: central; fill: #1a1a1a; pointer-events: none; }
 .token-num.red { fill: #b3261e; }
-.robber { fill: #1b1b1b; stroke: #fff; stroke-width: 2; pointer-events: none; }
+.robber { pointer-events: none; }
 .road-edge { stroke: #111; stroke-width: 11; stroke-linecap: round; }
 .road { stroke-width: 7; stroke-linecap: round; }
 .piece { stroke: #111; stroke-width: 2.5; stroke-linejoin: round; }
 .piece.city { stroke-width: 3; }
-.port-line { stroke: #f3e7c9; stroke-width: 3; stroke-dasharray: 4 4; }
-.port-label { font-size: 13px; font-weight: 700; text-anchor: middle; dominant-baseline: central; fill: #fff; paint-order: stroke; stroke: #1d4e6b; stroke-width: 4px; }
+.port-edge { stroke: #f2c14e; stroke-width: 6; stroke-linecap: round; }
+.port-stem { stroke: #f2c14e; stroke-width: 3; }
+.port-corner { fill: #f2c14e; stroke: #3b2f1a; stroke-width: 1.5; }
+.port-badge { fill: #fbf3df; stroke-width: 3.5; }
+.port-ratio { font-size: 15px; font-weight: 800; text-anchor: middle; dominant-baseline: central; fill: #3b2f1a; }
+.port-label { font-size: 12px; font-weight: 800; text-anchor: middle; dominant-baseline: central; fill: #fff; paint-order: stroke; stroke: #1d4e6b; stroke-width: 4px; }
+.port { pointer-events: none; }
+.token-num.bare { font-size: 25px; stroke-width: 5px; }
+.disc-toggle { flex: none; min-height: 36px; padding: 2px 8px; font-size: 0.72rem; }
 .target { cursor: pointer; }
 .hit { fill: transparent; stroke: transparent; stroke-width: 36; stroke-linecap: round; pointer-events: all; }
 .road-edge, .road, .piece, .token, .token-num { pointer-events: none; }

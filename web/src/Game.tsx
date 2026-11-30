@@ -21,7 +21,7 @@ import { api, type ChatMsg, type RoomView } from './api.ts';
 import { Board, type Targets } from './Board.tsx';
 import { Icon, type IconName } from './icons.tsx';
 import { BankTrade, Composer, emptyDraft, Offers, type Draft } from './Trade.tsx';
-import { Cost, Err, ICON, LABEL, prettyLog, RES_COLOR, tileName, useRun } from './util.tsx';
+import { art, Cost, Err, ResIcon, LABEL, prettyLog, RES_COLOR, tileName, useRun } from './util.tsx';
 
 type Tab = 'build' | 'trade' | 'cards' | 'log' | 'chat' | 'admin';
 type Open = Exclude<Pending, { kind: 'discard' }>;
@@ -31,18 +31,20 @@ type Mode = 'road' | 'settlement' | 'city' | null;
 const TAB_ICON: Record<Tab, IconName> = { build: 'hammer', trade: 'swap', cards: 'cards', log: 'list-bullets', chat: 'chat-circle', admin: 'crown' };
 const TAB_LABEL: Record<Tab, string> = { build: 'Build', trade: 'Trade', cards: 'Cards', log: 'Log', chat: 'Chat', admin: 'Admin' };
 
-const DEV_INFO: Record<DevCard, { name: string; desc: string; icon: IconName }> = {
-  knight: { name: 'Knight', desc: 'Move the robber and take a card from a neighbor.', icon: 'sword' },
-  roadBuilding: { name: 'Road Building', desc: 'Build 2 roads for free.', icon: 'road-horizon' },
-  yearOfPlenty: { name: 'Year of Plenty', desc: 'Take any 2 cards from the bank.', icon: 'hand-coins' },
-  monopoly: { name: 'Monopoly', desc: 'Pick a card type. Everyone gives you all of theirs.', icon: 'users' },
-  vp: { name: 'Victory point', desc: 'Secret. Counts 1 point at the end.', icon: 'trophy' },
+const DEV_INFO: Record<DevCard, { name: string; desc: string }> = {
+  knight: { name: 'Knight', desc: 'Move the robber and take a card from a neighbor.' },
+  roadBuilding: { name: 'Road Building', desc: 'Build 2 roads for free.' },
+  yearOfPlenty: { name: 'Year of Plenty', desc: 'Take any 2 cards from the bank.' },
+  monopoly: { name: 'Monopoly', desc: 'Pick a card type. Everyone gives you all of theirs.' },
+  vp: { name: 'Victory point', desc: 'Secret. Counts 1 point at the end.' },
 };
 
 type Send = (c: Command) => Promise<void>;
 
 export interface GameProps {
   room: RoomView;
+  /** Show the number discs under the dice numbers (the viewer's own choice). */
+  discs: boolean;
   code: string;
   mySeat: number | null;
   isAdmin: boolean;
@@ -53,7 +55,7 @@ export interface GameProps {
 }
 
 export function Game(props: GameProps) {
-  const { room, code, mySeat: me, isAdmin, chat, thinking } = props;
+  const { room, code, mySeat: me, isAdmin, chat, thinking, discs } = props;
   const state = room.state!;
   const [mode, setMode] = useState<Mode>(null);
   const [tab, setTab] = useState<Tab>(me === null ? 'log' : 'build');
@@ -123,8 +125,8 @@ export function Game(props: GameProps) {
   else if (state.phase === 'setup') {
     const first = state.setup!.step < state.players.length;
     const ord = first ? 'first' : 'second';
-    if (myTurn) status = state.setup!.vertex ? 'Now pick a road next to your new house' : `Pick a spot for your ${ord} house`;
-    else status = botName(state.current) ? `${nameOf(state.current)} is thinking…` : `${nameOf(state.current)} is picking a spot for a ${ord} house`;
+    if (myTurn) status = state.setup!.vertex ? 'Now pick a road next to your new settlement' : `Pick a spot for your ${ord} settlement`;
+    else status = botName(state.current) ? `${nameOf(state.current)} is thinking…` : `${nameOf(state.current)} is picking a spot for a ${ord} settlement`;
   } else if (myDiscard?.kind === 'discard') status = `A 7 was rolled! Choose ${myDiscard.count} cards to give up`;
   else if (anyDiscard) {
     const w = state.pending.filter((p) => p.kind === 'discard').map((p) => nameOf(p.seat));
@@ -138,7 +140,7 @@ export function Game(props: GameProps) {
     const what = top.kind === 'moveRobber' ? 'move the robber' : top.kind === 'steal' ? 'take a card' : 'build roads';
     status = botName(top.seat) ? `${nameOf(top.seat)} is thinking…` : `Waiting for ${nameOf(top.seat)} to ${what}`;
   } else if (mode && myTurn) {
-    status = `Tap a glowing spot to build a ${mode === 'settlement' ? 'house' : mode}`;
+    status = `Tap a glowing spot to build a ${mode}`;
   } else if (myTurn) status = state.hasRolled ? 'Your turn: build, trade, or end your turn' : 'Your turn: roll the dice';
   else status = botName(state.current) ? `${nameOf(state.current)} is thinking…` : `${nameOf(state.current)}'s turn`;
 
@@ -184,7 +186,7 @@ export function Game(props: GameProps) {
       <Players room={room} />
       <div class={`main ${thinking ? 'locked' : ''} ${myPrompt || state.offers.some((o) => me !== null && (o.to.includes(me) || o.from === me)) ? 'prompting' : ''}`}>
         <section class="board-wrap">
-          <Board state={state} targets={targets} onVertex={onVertex} onEdge={onEdge} onHex={onHex} />
+          <Board state={state} targets={targets} discs={discs} onVertex={onVertex} onEdge={onEdge} onHex={onHex} />
         </section>
         <aside class="side">
           {me !== null && !over && (
@@ -282,7 +284,7 @@ function MyHand({ state, me }: { state: RoomView['state'] & object; me: number }
       <div class="cards">
         {RESOURCES.map((r) => (
           <span key={r} class={`rcard ${p.hand[r] ? '' : 'zero'}`} style={{ '--c': RES_COLOR[r] }} data-testid={`hand-${r}`}>
-            <span class="em">{ICON[r]}</span>
+            <img class="rcard-img" src={art(`card-${r}`)} alt="" width={40} height={60} />
             <b>{p.hand[r]}</b>
             <small>{LABEL[r]}</small>
           </span>
@@ -307,7 +309,9 @@ function Prompt({ state, me, nameOf, send, tapErr }: { state: NonNullable<RoomVi
   const [run, err] = useRun();
   const discards = state.pending.filter((p) => p.kind === 'discard');
   const mine = discards.find((p) => p.seat === me);
-  if (mine?.kind === 'discard') return <DiscardPicker count={mine.count} hand={state.players[me].hand} send={send} />;
+  // Keyed on the hand so a second 7 right after a discard starts a fresh picker. Without it the old
+  // picks (say 11 bricks) outlive the smaller hand and every button stays locked.
+  if (mine?.kind === 'discard') return <DiscardPicker key={JSON.stringify(state.players[me].hand)} count={mine.count} hand={state.players[me].hand} send={send} />;
   if (discards.length) {
     return <div class="box" data-testid="prompt-waiting"><Icon name="hourglass" /> Waiting for {discards.map((d) => nameOf(d.seat)).join(' and ')} to give up cards.</div>;
   }
@@ -350,7 +354,7 @@ function DiscardPicker({ count, hand, send }: { count: number; hand: Hand; send:
         {RESOURCES.map((r) => (
           <div key={r} class="res-wrap">
             <button class={`res ${pick[r] ? 'on' : ''}`} data-testid={`discard-add-${r}`} disabled={hand[r] <= (pick[r] ?? 0) || n >= count} style={{ '--c': RES_COLOR[r] }} onClick={() => bump(r, 1)}>
-              <span class="em">{ICON[r]}</span><span>{LABEL[r]}</span><b>{pick[r] ?? 0}/{hand[r]}</b>
+              <span class="em"><ResIcon r={r} /></span><span>{LABEL[r]}</span><b>{pick[r] ?? 0}/{hand[r]}</b>
             </button>
             {(pick[r] ?? 0) > 0 && <button class="mini" aria-label={`Keep one ${LABEL[r]}`} data-testid={`discard-remove-${r}`} onClick={() => bump(r, -1)}><Icon name="minus" size={14} /></button>}
           </div>
@@ -372,7 +376,7 @@ function BuildSheet(props: { state: NonNullable<RoomView['state']>; me: number; 
   const hand = state.players[me].hand;
   const rows: { key: 'road' | 'settlement' | 'city' | 'devCard'; label: string; icon: IconName; spot: Command['type'] }[] = [
     { key: 'road', label: 'Road', icon: 'road-horizon', spot: 'placeRoad' },
-    { key: 'settlement', label: 'House', icon: 'house', spot: 'placeSettlement' },
+    { key: 'settlement', label: 'Settlement', icon: 'house', spot: 'placeSettlement' },
     { key: 'city', label: 'City', icon: 'buildings', spot: 'placeCity' },
     { key: 'devCard', label: 'Dev card', icon: 'cards', spot: 'buyDevCard' },
   ];
@@ -386,7 +390,7 @@ function BuildSheet(props: { state: NonNullable<RoomView['state']>; me: number; 
           return (
             <button key={r.key} class={`build ${isOn ? 'on' : ''}`} data-testid={`build-${r.key}`} disabled={!ok}
               onClick={() => (r.key === 'devCard' ? run(() => props.send({ type: 'buyDevCard' })) : props.setMode(isOn ? null : r.key))}>
-              <Icon name={r.icon} size={26} />
+              {r.key === 'devCard' ? <img class="back-img" src={art('card-back')} alt="" width={22} height={33} /> : <Icon name={r.icon} size={26} />}
               <span class="bl">{r.label}</span>
               <Cost hand={COSTS[r.key]} />
               {why && <small class="muted">{why}</small>}
@@ -428,7 +432,7 @@ function DevCards({ state, me, has, send }: { state: NonNullable<RoomView['state
         const canPlay = c !== 'vp' && has(playType[c]);
         return (
           <div key={c} class="devrow">
-            <Icon name={info.icon} size={24} />
+            <img class="devcard-img" src={art(`card-${c}`)} alt="" width={48} height={72} />
             <div class="grow">
               <b>{info.name}</b> <span data-testid={`dev-count-${c}`}>x{p.dev[c]}</span>
               <div class="muted small">{info.desc}{p.devNew[c] > 0 && c !== 'vp' ? ` ${p.devNew[c]} new: can play next turn.` : ''}</div>
@@ -445,7 +449,7 @@ function DevCards({ state, me, has, send }: { state: NonNullable<RoomView['state
           <div class="res-row">
             {RESOURCES.map((r) => (
               <button key={r} class="res" data-testid={`year-pick-${r}`} disabled={yop.length >= need || state.bank[r] <= yop.filter((x) => x === r).length} style={{ '--c': RES_COLOR[r] }} onClick={() => setYop([...yop, r])}>
-                <span class="em">{ICON[r]}</span><span>{LABEL[r]}</span><b>{yop.filter((x) => x === r).length || ''}</b>
+                <span class="em"><ResIcon r={r} /></span><span>{LABEL[r]}</span><b>{yop.filter((x) => x === r).length || ''}</b>
               </button>
             ))}
           </div>
@@ -462,7 +466,7 @@ function DevCards({ state, me, has, send }: { state: NonNullable<RoomView['state
           <div class="res-row">
             {RESOURCES.map((r) => (
               <button key={r} class="res" data-testid={`monopoly-pick-${r}`} style={{ '--c': RES_COLOR[r] }} onClick={() => run(async () => { await send({ type: 'playMonopoly', resource: r }); setPicker(null); })}>
-                <span class="em">{ICON[r]}</span><span>{LABEL[r]}</span>
+                <span class="em"><ResIcon r={r} /></span><span>{LABEL[r]}</span>
               </button>
             ))}
           </div>
@@ -575,7 +579,7 @@ function WinScreen({ room, onSeeBoard }: { room: RoomView; onSeeBoard: () => voi
   return (
     <div class="win" data-testid="win-screen" role="dialog" aria-modal="true" aria-labelledby="win-title">
       <div class="win-card">
-        <Icon name="trophy" size={56} />
+        <img class="trophy-img" src={art('trophy')} alt="" width={112} height={112} />
         <h2 id="win-title" ref={titleRef} tabIndex={-1} data-testid="win-title">{state.players[winner].name} won!</h2>
         <ol class="final">
           {rows.map(({ p, vp }) => (

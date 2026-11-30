@@ -103,6 +103,13 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
     return () => es.close();
   }, [code]);
 
+  // Number discs under the dice numbers: each viewer's own choice, remembered on this device.
+  const [discs, setDiscs] = useState(() => { try { return localStorage.getItem('hh:discs') !== 'off'; } catch { return true; } });
+  const toggleDiscs = () => {
+    setDiscs(!discs);
+    try { localStorage.setItem('hh:discs', discs ? 'off' : 'on'); } catch { /* private window: fine for this visit */ }
+  };
+
   if (!view) return <main class="home"><p>Loading room {code}…</p></main>;
 
   return (
@@ -110,13 +117,19 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
       <header class="bar">
         <button class="link" onClick={onLeave} aria-label="Leave this game" data-testid="leave"><Icon name="arrow-left" /></button>
         <strong>{view.name}</strong>
+        {view.state && (
+          // in the top bar so it never covers the board or squeezes the panel on phones
+          <button class="disc-toggle" aria-pressed={discs} data-testid="toggle-discs" onClick={toggleDiscs}>
+            <Icon name={discs ? 'check-circle' : 'prohibit'} size={16} /> Number discs
+          </button>
+        )}
         <span class="code" title="Room code" data-testid="room-code">{code}</span>
         <span class={connected ? 'dot on' : 'dot'} title={connected ? 'Live' : 'Reconnecting…'} />
       </header>
       {!view.state ? (
         <Lobby room={view} code={code} mySeat={mySeat} isAdmin={isAdmin} onJoined={refreshMe} />
       ) : (
-        <Game room={view} code={code} mySeat={mySeat} isAdmin={isAdmin} chat={chat} thinking={thinking} onChanged={refreshMe} />
+        <Game room={view} code={code} mySeat={mySeat} isAdmin={isAdmin} chat={chat} thinking={thinking} discs={discs} onChanged={refreshMe} />
       )}
     </div>
   );
