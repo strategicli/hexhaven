@@ -2,7 +2,7 @@
 
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { legalCommands } from '../engine/index.ts';
+import { apply, legalCommands, type GameEvent, type GameState } from '../engine/index.ts';
 import { Rooms, MAX_SEATS } from './rooms.ts';
 import { resultFor, type ResultPlayer, type ResultsSink } from './family.ts';
 import { SqliteStore } from './store-sqlite.ts';
@@ -44,9 +44,10 @@ describe('computer players', () => {
     assert.equal(new Set(v.seats.map((s) => s.color)).size, 4);
 
     await assert.rejects(rooms.removeBot(host.code, host.token, 1), /No computer player/); // a person, not a bot
-    await rooms.removeBot(host.code, host.token, 2);
+    await assert.rejects(rooms.removeBot(host.code, host.token, 2), /last seat/); // only the last seat can go
+    await rooms.removeBot(host.code, host.token, 3);
     v = await rooms.view(host.code);
-    assert.deepEqual(v.seats.map((s) => [s.seat, s.bot]), [[0, null], [1, null], [2, 'hard']]); // gap closed
+    assert.deepEqual(v.seats.map((s) => [s.seat, s.bot]), [[0, null], [1, null], [2, 'hard']]); // nothing renumbered
     await assert.rejects(rooms.join(host.code, 'Cat', 2), /not available/); // computer seats can't be claimed
 
     await rooms.start(host.code, host.token, 3);
@@ -123,8 +124,9 @@ describe('computer players', () => {
     for (let i = 0; i < 2; i++) await rooms.command(host.code, host.token, legalCommands((await rooms.view(host.code)).state!, 0)[0]);
     const seq = (await rooms.view(host.code)).state!.seq;
     await rooms.undo(host.code, host.token, 1);
-    assert.equal((await rooms.view(host.code)).state!.seq, seq - 1); // exactly one bot event undone
-    assert.ok((await rooms.nudgeBots(host.code, host.token)) > 0); // the bot redoes it when woken
+    const v = await rooms.view(host.code);
+    assert.equal(v.state!.seq, seq); // undo removed exactly one bot move and the woken bot redid it
+    assert.equal(v.log.filter((l) => l.reverted).length, 1);
   });
 
   test('games with a computer seat never report to collinsgames.com', async () => {
@@ -160,5 +162,94 @@ describe('computer players', () => {
       { personId: 2, outcome: 'loss' },
       { personId: 1, outcome: 'win' },
     ]);
+  });
+
+  test('undoing a computer move wakes the computer: it replays and the human is up again', async () => {
+    const rooms = new Rooms(new SqliteStore(':memory:'));
+    const host = await oneHumanThreeBots(rooms);
+    await rooms.start(host.code, host.token, 7);
+    for (let i = 0; i < 2; i++) await rooms.command(host.code, host.token, legalCommands((await rooms.view(host.code)).state!, 0)[0]);
+    const before = (await rooms.view(host.code)).state!;
+    assert.equal(before.current, 0);
+    await rooms.undo(host.code, host.token, 1); // no nudge: undo itself runs the bots
+    const after = (await rooms.view(host.code)).state!;
+    assert.equal(after.current, 0);
+    assert.equal(after.seq, before.seq);
+  });
+
+  test('import rejects a claimed computer seat and a game with no human seat; runBots does nothing without a human', async () => {
+    const rooms = new Rooms(new SqliteStore(':memory:'));
+    const host = await oneHumanThreeBots(rooms);
+    const file = JSON.parse(JSON.stringify(await rooms.export(host.code)));
+    await assert.rejects(rooms.import(file, 1), /computer player/);
+    file.seats[0].bot = 'easy';
+    await assert.rejects(rooms.import(file, 0), /computer player/);
+    file.seats = file.seats.map((s: { bot: string | null }) => ({ ...s, bot: 'easy' }));
+    await assert.rejects(rooms.import(file, 2), /human seat/);
+    // A room whose only person is gone: the computers must not play alone.
+    const store = new SqliteStore(':memory:');
+    const r2 = new Rooms(store);
+    const h2 = await r2.create('Solo', 'Ann');
+    await r2.addBot(h2.code, h2.token, 'easy');
+    await r2.start(h2.code, h2.token, 1);
+    store.db.prepare('UPDATE seats SET bot = ? WHERE seat = 0').run('easy');
+    assert.equal(await new Rooms(store).runBots(h2.code), 0);
+  });
+
+  test('two runBots at once never duplicate a move; the log still replays', async () => {
+    const src = new Rooms(new SqliteStore(':memory:'));
+    const host = await oneHumanThreeBots(src);
+    await src.start(host.code, host.token, 7);
+    for (let i = 0; i < 2; i++) await src.command(host.code, host.token, legalCommands((await src.view(host.code)).state!, 0)[0]);
+    const file = JSON.parse(JSON.stringify(await src.export(host.code)));
+    file.events = file.events.slice(0, 3); // created + the human's settlement and road: the computers owe a whole round
+    const rooms = new Rooms(new SqliteStore(':memory:'));
+    const copy = await rooms.import(file, 0);
+    await Promise.all([rooms.runBots(copy.code), rooms.runBots(copy.code), rooms.runBots(copy.code)]);
+    const out = await rooms.export(copy.code);
+    assert.deepEqual(out.events.map((e) => e.seq), out.events.map((_, i) => i + 1));
+    let state: GameState | null = null;
+    for (const e of out.events) if (!e.reverted) state = apply(state, e.event as GameEvent); // throws on an illegal log
+    assert.equal(state!.current, 0);
+    assert.equal(Object.keys(state!.buildings).length, 7); // each computer placed exactly once per round
+  });
+
+  test('a computer rolling a 7 stops the loop with the human discard pending', async () => {
+    const rooms = new Rooms(new SqliteStore(':memory:'));
+    const host = await oneHumanThreeBots(rooms);
+    await rooms.start(host.code, host.token, 7);
+    for (let i = 0; i < 4; i++) await rooms.command(host.code, host.token, legalCommands((await rooms.view(host.code)).state!, 0)[0]);
+    await rooms.command(host.code, host.token, { type: 'admin.forceDice', dice: [2, 3] });
+    await rooms.command(host.code, host.token, { type: 'roll' });
+    await rooms.command(host.code, host.token, { type: 'admin.setHand', seat: 0, hand: { brick: 2, lumber: 2, wool: 2, grain: 2, ore: 2 } });
+    await rooms.command(host.code, host.token, { type: 'admin.forceDice', dice: [3, 4] });
+    await rooms.command(host.code, host.token, { type: 'endTurn' }); // bot 1 rolls the forced 7
+    const s = (await rooms.view(host.code)).state!;
+    assert.equal(s.dice?.total, 7);
+    assert.ok(s.current !== 0, 'a computer is still the current player');
+    assert.ok(s.pending.some((p) => p.kind === 'discard' && p.seat === 0), 'the human must discard');
+    assert.equal(s.pending.some((p) => p.kind === 'discard' && p.seat !== 0), false, 'computers already discarded');
+  });
+
+  test('a computer move in the log blocks reporting even if no seat is flagged as a computer', async () => {
+    const sink = new FakeSink();
+    const store = new SqliteStore(':memory:');
+    const first = new Rooms(store);
+    const host = await first.create('Bots', 'Ann', { victoryPoints: 3 });
+    await first.addBot(host.code, host.token, 'easy');
+    await first.start(host.code, host.token, 7);
+    for (let i = 0; i < 4; i++) await first.command(host.code, host.token, legalCommands((await first.view(host.code)).state!, 0)[0]);
+    assert.ok((await first.view(host.code)).log.some((l) => l.actor.startsWith('bot:')));
+    store.db.prepare('UPDATE seats SET bot = NULL, person = 1').run(); // seat flags say "all people"
+    store.db.prepare('UPDATE rooms SET version = version + 1').run();
+    const rooms = new Rooms(store, sink);
+    const win = async (c: Parameters<Rooms['command']>[2]) => rooms.command(host.code, host.token, c);
+    await win({ type: 'admin.forceDice', dice: [2, 3] });
+    await win({ type: 'roll' });
+    await win({ type: 'admin.setHand', seat: 0, hand: { brick: 0, lumber: 0, wool: 0, grain: 2, ore: 3 } });
+    const city = legalCommands((await rooms.view(host.code)).state!, 0).find((c) => c.type === 'placeCity')!;
+    await win(city);
+    assert.equal((await rooms.view(host.code)).state!.winner, 0);
+    assert.deepEqual(sink.calls, []);
   });
 });

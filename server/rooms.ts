@@ -217,13 +217,14 @@ export class Rooms {
     });
   }
 
-  /** Admin removes a computer player before the game starts; later seats move down. */
+  /** Admin removes the computer in the LAST seat before the game starts (no renumbering, so seat numbers never shift). */
   async removeBot(code: string, tok: string, seat: number): Promise<void> {
     const me = await this.auth(code, tok);
     if (!me.admin) throw new HttpError(403, 'Admin only');
     await this.withRetry(code, async (r) => {
       if (r.state) throw new HttpError(409, 'Game already started');
       if (!r.seats.some((s) => s.seat === seat && s.bot)) throw new HttpError(404, 'No computer player in that seat');
+      if (seat !== Math.max(...r.seats.map((s) => s.seat))) throw new HttpError(409, 'Only the last seat can be removed');
       return (await this.store.removeBotSeat(r.code, seat)) ? true : CONFLICT;
     });
   }
@@ -236,10 +237,14 @@ export class Rooms {
    */
   async runBots(code: string): Promise<number> {
     let r = await this.load(code);
-    if (!r.seats.some((s) => s.bot)) return 0;
+    if (!r.seats.some((s) => s.bot) || !r.seats.some((s) => !s.bot)) return 0; // no computers, or no person to hand the turn to
     const rng = makeRng(randomSeed());
     let moves = 0;
     let conflicts = 0;
+    // `r` is the shared cached room object and this loop mutates it (events, state, log, version) across
+    // awaits, so a concurrent request on this instance can see it mid-update. That is safe because appends
+    // are optimistic: a stale writer gets a conflict, drops the cache and reloads from the store.
+    try {
     while (moves < MAX_BOT_ACTIONS) {
       const bots = new Map<number, BotLevel>(r.seats.filter((s) => s.bot).map((s) => [s.seat, s.bot as BotLevel]));
       if (!r.state || r.state.phase === 'over') break;
@@ -260,6 +265,10 @@ export class Rooms {
       }
       r.version++;
       moves++;
+    }
+    } catch (e) {
+      // The human's command is already saved; a computer-side failure must not turn it into an error response.
+      console.error(`runBots ${code}:`, e);
     }
     this.cache.delete(r.code);
     return moves;
@@ -318,6 +327,7 @@ export class Rooms {
       const targets = active.filter((e) => batches.includes(batchOf(e))).map((t) => t.seq);
       return this.append(r, `admin:${me.seat}`, [{ type: 'meta.undo', seqs: targets }], targets);
     });
+    await this.runBots(code); // undoing a computer move wakes the computer so it replays
     await this.report(code, true);
   }
 
@@ -329,7 +339,7 @@ export class Rooms {
   private async report(code: string, afterUndo: boolean): Promise<void> {
     if (!this.results) return;
     const r = await this.load(code);
-    if (r.seats.some((s) => s.bot)) return; // games with a computer player never count on the family board
+    if (r.seats.some((s) => s.bot) || r.events.some((e) => e.actor.startsWith('bot:'))) return; // games with a computer player never count on the family board
     if (!r.seats.some((s) => typeof s.person === 'number')) return;
     const matchId = `hexhaven-${r.code}`;
     const players = resultFor(r.state, r.seats);
@@ -362,7 +372,10 @@ export class Rooms {
 
   async import(file: ExportFile, claimSeat = 0): Promise<{ code: string; token: string; seat: number }> {
     if (file?.format !== 'hexhaven-game' || file.version !== 1) throw new HttpError(400, 'Not a Hexhaven v1 export');
-    if (!file.seats.some((s) => s.seat === claimSeat)) throw new HttpError(400, 'No such seat to claim');
+    const claimed = file.seats.find((s) => s.seat === claimSeat);
+    if (!claimed) throw new HttpError(400, 'No such seat to claim');
+    if (claimed.bot) throw new HttpError(400, 'That seat is a computer player; claim a human seat');
+    if (!file.seats.some((s) => !s.bot)) throw new HttpError(400, 'The game needs at least one human seat');
     // Validate by replaying before writing anything.
     let state: GameState | null = null;
     for (const e of file.events) {

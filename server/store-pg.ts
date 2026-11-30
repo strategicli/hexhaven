@@ -125,17 +125,11 @@ export class PgStore implements Store {
 
   async removeBotSeat(code: string, seat: number) {
     const rows = await this.q(
-      `WITH d AS (DELETE FROM seats WHERE room = $1 AND seat = $2 AND bot IS NOT NULL RETURNING seat)
+      `WITH d AS (DELETE FROM seats WHERE room = $1 AND seat = $2 AND bot IS NOT NULL AND seat = (SELECT MAX(seat) FROM seats WHERE room = $1) RETURNING seat)
        UPDATE rooms SET version = version + 1 WHERE code = $1 AND EXISTS (SELECT 1 FROM d) RETURNING code`,
       [code, seat],
     );
-    if (rows.length !== 1) return false;
-    await this.tx([
-      ['UPDATE seats SET seat = -seat WHERE room = $1 AND seat > $2', [code, seat]],
-      ['UPDATE seats SET seat = -seat - 1 WHERE room = $1 AND seat < 0', [code]],
-      [BUMP, [code]],
-    ]);
-    return true;
+    return rows.length === 1;
   }
 
   async appendEvents(code: string, rows: EventRow[], revert: number[] = []) {

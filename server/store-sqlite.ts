@@ -132,11 +132,8 @@ export class SqliteStore implements Store {
 
   async removeBotSeat(code: string, seat: number) {
     return this.tx(() => {
-      const n = Number(this.db.prepare('DELETE FROM seats WHERE room = ? AND seat = ? AND bot IS NOT NULL').run(code, seat).changes);
+      const n = Number(this.db.prepare('DELETE FROM seats WHERE room = ? AND seat = ? AND bot IS NOT NULL AND seat = (SELECT MAX(seat) FROM seats WHERE room = ?)').run(code, seat, code).changes);
       if (n !== 1) return false;
-      // Two steps so no two rows ever share a seat number mid-update.
-      this.db.prepare('UPDATE seats SET seat = -seat WHERE room = ? AND seat > ?').run(code, seat);
-      this.db.prepare('UPDATE seats SET seat = -seat - 1 WHERE room = ? AND seat < 0').run(code);
       this.bump(code);
       return true;
     });

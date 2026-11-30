@@ -64,7 +64,7 @@ export interface Store {
   /** False unless the seat existed and was unclaimed. */
   claimSeat(code: string, seat: number, token: string, name: string, person?: number | null): Promise<boolean>;
   setAdmin(code: string, seat: number, admin: boolean): Promise<void>;
-  /** Delete a computer seat and close the gap (later seats move down one). False if it isn't a bot seat. */
+  /** Delete a computer seat. Only the LAST seat can go (nothing is renumbered). False if it isn't a bot in the last seat. */
   removeBotSeat(code: string, seat: number): Promise<boolean>;
   /**
    * Atomically mark `revert` seqs reverted and insert `rows`.
