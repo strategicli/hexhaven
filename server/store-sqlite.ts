@@ -41,6 +41,8 @@ export class SqliteStore implements Store {
     this.db = new DatabaseSync(path);
     this.db.exec(SCHEMA);
     const cols = this.db.prepare('PRAGMA table_info(seats)').all() as { name: string }[];
+    const ecols = this.db.prepare('PRAGMA table_info(events)').all() as { name: string }[];
+    if (!ecols.some((c) => c.name === 'batch')) this.db.exec('ALTER TABLE events ADD COLUMN batch INTEGER');
     if (!cols.some((c) => c.name === 'person')) this.db.exec('ALTER TABLE seats ADD COLUMN person INTEGER');
   }
 
@@ -79,7 +81,7 @@ export class SqliteStore implements Store {
   }
 
   async events(code: string) {
-    return this.db.prepare('SELECT seq, ts, actor, json, reverted FROM events WHERE room = ? ORDER BY seq').all(code) as unknown as EventRow[];
+    return this.db.prepare('SELECT seq, ts, actor, json, reverted, batch FROM events WHERE room = ? ORDER BY seq').all(code) as unknown as EventRow[];
   }
 
   async chatSince(code: string, afterId: number) {
@@ -132,8 +134,8 @@ export class SqliteStore implements Store {
       this.tx(() => {
         for (const seq of revert) this.db.prepare('UPDATE events SET reverted = 1 WHERE room = ? AND seq = ?').run(code, seq);
         for (const e of rows) {
-          this.db.prepare('INSERT INTO events (room, seq, ts, actor, json, reverted) VALUES (?, ?, ?, ?, ?, ?)')
-            .run(code, e.seq, e.ts, e.actor, e.json, e.reverted);
+          this.db.prepare('INSERT INTO events (room, seq, ts, actor, json, reverted, batch) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(code, e.seq, e.ts, e.actor, e.json, e.reverted, e.batch ?? null);
         }
         this.bump(code);
       });
@@ -158,8 +160,8 @@ export class SqliteStore implements Store {
         this.db.prepare('INSERT INTO rooms (code, name, created, rules) VALUES (?, ?, ?, ?)').run(d.room.code, d.room.name, d.room.created, d.room.rules);
         for (const s of d.seats) this.insertSeat(d.room.code, s);
         for (const e of d.events) {
-          this.db.prepare('INSERT INTO events (room, seq, ts, actor, json, reverted) VALUES (?, ?, ?, ?, ?, ?)')
-            .run(d.room.code, e.seq, e.ts, e.actor, e.json, e.reverted);
+          this.db.prepare('INSERT INTO events (room, seq, ts, actor, json, reverted, batch) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(d.room.code, e.seq, e.ts, e.actor, e.json, e.reverted, e.batch ?? null);
         }
         for (const c of d.chat) this.db.prepare('INSERT INTO chat (room, ts, seat, text) VALUES (?, ?, ?, ?)').run(d.room.code, c.ts, c.seat, c.text);
       });

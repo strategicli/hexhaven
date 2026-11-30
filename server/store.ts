@@ -30,6 +30,8 @@ export interface EventRow {
   actor: string; // "seat:N" | "admin:N"
   json: string;
   reverted: number;
+  /** Commands append several events at once; they share a batch id (the batch's first seq). Null on older rows. */
+  batch?: number | null;
 }
 
 export interface ChatRow {

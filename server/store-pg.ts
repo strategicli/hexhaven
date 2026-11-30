@@ -24,6 +24,7 @@ const SCHEMA = [
      ts BIGINT NOT NULL, seat INTEGER NOT NULL, text TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS chat_room_id ON chat (room, id)`,
   `ALTER TABLE seats ADD COLUMN IF NOT EXISTS person INTEGER`,
+  `ALTER TABLE events ADD COLUMN IF NOT EXISTS batch INTEGER`,
 ];
 
 const isUnique = (e: unknown) => (e as { code?: string })?.code === '23505';
@@ -70,8 +71,8 @@ export class PgStore implements Store {
   }
 
   async events(code: string): Promise<EventRow[]> {
-    const rows = await this.q('SELECT seq, ts, actor, json, reverted FROM events WHERE room = $1 ORDER BY seq', [code]);
-    return rows.map((r) => ({ seq: Number(r.seq), ts: Number(r.ts), actor: String(r.actor), json: String(r.json), reverted: Number(r.reverted) }));
+    const rows = await this.q('SELECT seq, ts, actor, json, reverted, batch FROM events WHERE room = $1 ORDER BY seq', [code]);
+    return rows.map((r) => ({ seq: Number(r.seq), ts: Number(r.ts), actor: String(r.actor), json: String(r.json), reverted: Number(r.reverted), batch: r.batch === null || r.batch === undefined ? null : Number(r.batch) }));
   }
 
   async chatSince(code: string, afterId: number): Promise<ChatRow[]> {
@@ -125,7 +126,7 @@ export class PgStore implements Store {
     const queries: [string, unknown[]][] = [];
     if (revert.length) queries.push(['UPDATE events SET reverted = 1 WHERE room = $1 AND seq = ANY($2::int[])', [code, revert]]);
     for (const e of rows) {
-      queries.push(['INSERT INTO events (room, seq, ts, actor, json, reverted) VALUES ($1, $2, $3, $4, $5, $6)', [code, e.seq, e.ts, e.actor, e.json, e.reverted]]);
+      queries.push(['INSERT INTO events (room, seq, ts, actor, json, reverted, batch) VALUES ($1, $2, $3, $4, $5, $6, $7)', [code, e.seq, e.ts, e.actor, e.json, e.reverted, e.batch ?? null]]);
     }
     queries.push([BUMP, [code]]);
     try {
@@ -156,7 +157,7 @@ export class PgStore implements Store {
       queries.push(['INSERT INTO seats (room, seat, name, color, token, admin, person) VALUES ($1, $2, $3, $4, $5, $6, $7)', [code, s.seat, s.name, s.color, s.token, s.admin, s.person ?? null]]);
     }
     for (const e of d.events) {
-      queries.push(['INSERT INTO events (room, seq, ts, actor, json, reverted) VALUES ($1, $2, $3, $4, $5, $6)', [code, e.seq, e.ts, e.actor, e.json, e.reverted]]);
+      queries.push(['INSERT INTO events (room, seq, ts, actor, json, reverted, batch) VALUES ($1, $2, $3, $4, $5, $6, $7)', [code, e.seq, e.ts, e.actor, e.json, e.reverted, e.batch ?? null]]);
     }
     for (const c of d.chat) queries.push(['INSERT INTO chat (room, ts, seat, text) VALUES ($1, $2, $3, $4)', [code, c.ts, c.seat, c.text]]);
     try {

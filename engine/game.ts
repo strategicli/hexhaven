@@ -208,6 +208,7 @@ function decideSeat(state: GameState, me: number, cmd: Command, rng: Rng): Decid
       const pr = mine('steal');
       if (!pr) return fail('Nobody to steal from');
       if (!pr.victims.includes(cmd.victim)) return fail("You can't steal from that player");
+      if (handTotal(state.players[cmd.victim].hand) === 0) return ok({ type: 'promptCleared', seat: me, kind: 'steal' });
       return ok({ type: 'stolen', seat: me, victim: cmd.victim, card: pick<Resource>(rng, state.players[cmd.victim].hand) });
     }
 
@@ -258,7 +259,6 @@ function decideSeat(state: GameState, me: number, cmd: Command, rng: Rng): Decid
         : cmd.type === 'playYearOfPlenty' ? 'yearOfPlenty'
         : 'monopoly';
       if (busy) return fail('Finish the current prompt first');
-      if (card !== 'knight' && !state.hasRolled) return fail('Roll first');
       if (state.devPlayedThisTurn) return fail('Only one development card per turn');
       if (devPlayable(state, me, card) < 1) {
         return fail(p.dev[card] > 0 ? "You can't play a card you bought this turn" : "You don't have that card");
@@ -310,12 +310,12 @@ function decideSeat(state: GameState, me: number, cmd: Command, rng: Rng): Decid
         to = [orig.from];
       } else {
         to = cmd.to ?? state.players.filter((o) => o.seat !== me).map((o) => o.seat);
-        if (!to.length || new Set(to).size !== to.length || to.some((t) => t === me || !state.players[t])) return fail('Bad trade partners');
+        if (!to.length || new Set(to).size !== to.length || to.some((t) => !Number.isInteger(t) || t === me || !state.players[t])) return fail('Bad trade partners');
         if (me !== state.current && !state.rules.tradeBetweenNonCurrent && !(to.length === 1 && to[0] === state.current)) {
           return fail('Only the current player can trade with others');
         }
       }
-      const offer: TradeOffer = { id: state.nextOffer, from: me, to, give, want, responses: {} };
+      const offer: TradeOffer = { id: state.nextOffer, from: me, to, give, want, responses: {}, ...(cmd.counterOf !== undefined ? { counterOf: cmd.counterOf } : {}) };
       return ok({ type: 'tradeOffered', offer, ...(cmd.counterOf !== undefined ? { counterOf: cmd.counterOf } : {}) });
     }
     case 'respondTrade': {
@@ -347,12 +347,35 @@ function decideSeat(state: GameState, me: number, cmd: Command, rng: Rng): Decid
   }
 }
 
+/** Keep only known house rules, with numbers clamped to sane ranges. Null if a value has the wrong type. */
+function sanitizeRules(input: Partial<HouseRules>): Partial<HouseRules> | null {
+  const out: Partial<HouseRules> = {};
+  const num = (k: 'victoryPoints' | 'discardLimit' | 'bankRatio', lo: number, hi: number) => {
+    const v = input[k];
+    if (v === undefined) return true;
+    if (typeof v !== 'number' || !Number.isFinite(v)) return false;
+    out[k] = Math.min(hi, Math.max(lo, Math.round(v)));
+    return true;
+  };
+  const flag = (k: 'friendlyRobber' | 'balancedSixEight' | 'tradeBetweenNonCurrent') => {
+    const v = input[k];
+    if (v === undefined) return true;
+    if (typeof v !== 'boolean') return false;
+    out[k] = v;
+    return true;
+  };
+  const ok = num('victoryPoints', 3, 20) && num('discardLimit', 2, 30) && num('bankRatio', 2, 6)
+    && flag('friendlyRobber') && flag('balancedSixEight') && flag('tradeBetweenNonCurrent');
+  return ok ? out : null;
+}
+
 function decideAdmin(state: GameState, command: AdminCommand): DecideResult {
   switch (command.type) {
     case 'admin.forceDice':
       return { ok: true, events: [{ type: 'admin.diceForced', dice: command.dice }] };
     case 'admin.setHand': {
       if (!state.players[command.seat]) return { ok: false, error: 'No such seat' };
+      if (!cleanHand(command.hand)) return { ok: false, error: 'Hands hold whole numbers of known resources' };
       for (const r of RESOURCES) {
         const want = command.hand[r] ?? state.players[command.seat].hand[r];
         const delta = want - state.players[command.seat].hand[r];
@@ -360,11 +383,14 @@ function decideAdmin(state: GameState, command: AdminCommand): DecideResult {
       }
       return { ok: true, events: [{ type: 'admin.handSet', seat: command.seat, hand: command.hand }] };
     }
-    case 'admin.setRules':
-      return { ok: true, events: [{ type: 'admin.rulesSet', rules: command.rules }] };
+    case 'admin.setRules': {
+      const rules = sanitizeRules(command.rules);
+      return rules ? { ok: true, events: [{ type: 'admin.rulesSet', rules }] } : { ok: false, error: 'Bad house rule value' };
+    }
     case 'admin.setCurrent':
       if (!state.players[command.seat]) return { ok: false, error: 'No such seat' };
       if (state.phase === 'setup') return { ok: false, error: "Can't change turns during setup" };
+      if (state.pending.some((x) => x.kind !== 'discard')) return { ok: false, error: 'Resolve or clear the open prompt first' };
       return { ok: true, events: [{ type: 'admin.currentSet', seat: command.seat }] };
     case 'admin.clearPending':
       return { ok: true, events: [{ type: 'admin.pendingCleared' }] };
@@ -591,7 +617,8 @@ export function apply(state: GameState | null, event: GameEvent): GameState {
     }
     case 'tradeOffered': {
       const o = event.offer;
-      s.offers = s.offers.filter((x) => x.from !== o.from); // a new offer replaces your old one
+      // A new offer replaces your old one of the same kind; a counter never deletes your own broadcast offer.
+      s.offers = s.offers.filter((x) => x.from !== o.from || (x.counterOf === undefined) !== (o.counterOf === undefined));
       if (event.counterOf !== undefined) {
         const orig = s.offers.find((x) => x.id === event.counterOf);
         if (orig) orig.responses[o.from] = 'decline';
@@ -714,9 +741,19 @@ export function legalCommands(state: GameState, seat: number): Command[] {
   if (state.pending.length) return out;
 
   const dev = (c: DevCard) => devPlayable(state, seat, c) > 0 && !state.devPlayedThisTurn;
+  const devPlays = () => {
+    if (dev('knight')) out.push({ type: 'playKnight' });
+    if (dev('roadBuilding') && pieceCount(state, seat).road < PIECE_LIMITS.road) out.push({ type: 'playRoadBuilding' });
+    if (dev('yearOfPlenty') && handTotal(state.bank) > 0) {
+      const avail = RESOURCES.filter((r) => state.bank[r] > 0);
+      if (handTotal(state.bank) === 1) for (const a of avail) out.push({ type: 'playYearOfPlenty', resources: [a] });
+      else for (const a of avail) for (const b of avail) if (a <= b && (a !== b || state.bank[a] >= 2)) out.push({ type: 'playYearOfPlenty', resources: [a, b] });
+    }
+    if (dev('monopoly')) for (const resource of RESOURCES) out.push({ type: 'playMonopoly', resource });
+  };
   if (!state.hasRolled) {
     out.push({ type: 'roll' });
-    if (dev('knight')) out.push({ type: 'playKnight' });
+    devPlays();
     return out;
   }
   const afford = (k: keyof typeof COSTS) => canAfford(p.hand, COSTS[k]);
@@ -724,14 +761,7 @@ export function legalCommands(state: GameState, seat: number): Command[] {
   if (afford('settlement')) for (const vertex of legalSettlementSpots(state, seat)) out.push({ type: 'placeSettlement', vertex });
   if (afford('city')) for (const vertex of legalCitySpots(state, seat)) out.push({ type: 'placeCity', vertex });
   if (afford('devCard') && DEV_CARDS.some((c) => state.devDeck[c] > 0)) out.push({ type: 'buyDevCard' });
-  if (dev('knight')) out.push({ type: 'playKnight' });
-  if (dev('roadBuilding') && pieceCount(state, seat).road < PIECE_LIMITS.road) out.push({ type: 'playRoadBuilding' });
-  if (dev('yearOfPlenty') && handTotal(state.bank) > 0) {
-    const avail = RESOURCES.filter((r) => state.bank[r] > 0);
-    if (handTotal(state.bank) === 1) for (const a of avail) out.push({ type: 'playYearOfPlenty', resources: [a] });
-    else for (const a of avail) for (const b of avail) if (a <= b && (a !== b || state.bank[a] >= 2)) out.push({ type: 'playYearOfPlenty', resources: [a, b] });
-  }
-  if (dev('monopoly')) for (const resource of RESOURCES) out.push({ type: 'playMonopoly', resource });
+  devPlays();
   for (const give of RESOURCES) {
     if (p.hand[give] < tradeRatio(state, seat, give)) continue;
     for (const get of RESOURCES) if (get !== give && state.bank[get] > 0) out.push({ type: 'bankTrade', give, get });

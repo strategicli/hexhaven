@@ -69,6 +69,28 @@ for (const [backend, makeStore] of backends) {
       await assert.rejects(rooms.undo(code, host.token, 1), /Nothing to undo/);
     });
 
+    test('undo reverts whole commands: a win goes away with the move that caused it', async () => {
+      const store = await makeStore();
+      const rooms = new Rooms(store);
+      const host = await rooms.create('Game night', 'Ann', { victoryPoints: 2 });
+      const p2 = await rooms.join(host.code, 'Ben');
+      await rooms.start(host.code, host.token, 5);
+      await finishSetup(rooms, host.code, [host.token, p2.token]);
+      let v = await rooms.view(host.code);
+      // Everyone already has 2 points, so the last setup road ends the game in the same command.
+      assert.equal(v.state!.phase, 'over');
+      assert.equal(v.state!.winner, 0);
+      await rooms.undo(host.code, host.token, 1);
+      v = await rooms.view(host.code);
+      assert.equal(v.state!.phase, 'setup');
+      assert.equal(v.state!.winner, null);
+      assert.equal(v.log.filter((l) => l.reverted).length, 2, 'the road and the win are undone together');
+      const s = v.state!;
+      const edge = Object.keys(s.board.edges).find((e) => !s.roads[e] && s.board.edges[e].vertices.includes(s.setup!.vertex!))!;
+      await rooms.command(host.code, host.token, { type: 'placeRoad', edge }); // the game continues
+      assert.equal((await rooms.view(host.code)).state!.winner, 0);
+    });
+
     test('two server instances stay consistent and concurrent writes both land', async () => {
       const { store, rooms: a, code, host, p2, p3 } = await setup();
       const b = new Rooms(store); // a second serverless instance with its own cache

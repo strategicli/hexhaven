@@ -118,6 +118,8 @@ export interface TradeOffer {
   give: Hand; // what `from` hands over
   want: Hand; // what `from` receives
   responses: Record<number, 'accept' | 'decline'>;
+  /** Set when this offer is a counter to another offer. */
+  counterOf?: number;
 }
 
 export interface GameState {

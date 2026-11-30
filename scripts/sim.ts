@@ -166,7 +166,7 @@ let cur: () => GameState = () => {
 
 for (let g = 0; g < games; g++) {
   const rng = makeRng(Math.floor(master() * 2 ** 32));
-  const players = 3 + Math.floor(rng() * 2);
+  const players = 2 + Math.floor(rng() * 3);
   let log: GameEvent[] = [createGameEvent({ players: Array.from({ length: players }, (_, i) => ({ name: `P${i}` })), seed: g })];
   let state = apply(null, log[0]);
   cur = () => state;

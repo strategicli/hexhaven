@@ -410,11 +410,9 @@ test('dev cards: bought cards cannot be played that turn; VP counts but is never
   assert.equal(victoryPoints(g.state, 1, { includeHidden: true }), 4);
 });
 
-test('dev cards: one per turn; knight may be played before the roll, others may not', () => {
+test('dev cards: one per turn; a knight may be played before the roll', () => {
   const g = mainGame();
   g.state.players[0].dev = { knight: 2, vp: 0, roadBuilding: 1, yearOfPlenty: 1, monopoly: 1 };
-  refused(g, seat(0), { type: 'playMonopoly', resource: 'ore' }, /Roll first/);
-  refused(g, seat(0), { type: 'playRoadBuilding' }, /Roll first/);
   run(g, seat(0), { type: 'playKnight' }); // before rolling
   assert.deepEqual(g.state.pending, [{ kind: 'moveRobber', seat: 0 }]);
   refused(g, seat(0), { type: 'roll' }, /prompt/);
@@ -729,7 +727,8 @@ test('a player who reaches the target off-turn wins when their turn comes', () =
 
 test('admin lowering the victory target can end the game', () => {
   const g = mainGame();
-  run(g, admin, { type: 'admin.setRules', rules: { victoryPoints: 2 } });
+  g.state.players[0].dev.vp = 1; // 3 points
+  run(g, admin, { type: 'admin.setRules', rules: { victoryPoints: 3 } });
   assert.equal(g.state.winner, 0);
 });
 
@@ -784,4 +783,131 @@ test('legalCommands only lists commands decide accepts', () => {
     if (g.state.phase === 'main' && !g.state.hasRolled) run(g, admin, { type: 'admin.forceDice', dice: [1, 2] });
     run(g, seat(s), cmds.find((c) => c.type === 'endTurn') ?? cmds[0]);
   }
+});
+
+// ---- review fixes -----------------------------------------------------------
+
+test('road building, year of plenty and monopoly can be played before the roll (one card per turn)', () => {
+  for (const card of ['playRoadBuilding', 'playYearOfPlenty', 'playMonopoly'] as const) {
+    const g = mainGame();
+    g.state.players[0].dev = { knight: 1, vp: 0, roadBuilding: 1, yearOfPlenty: 1, monopoly: 1 };
+    assert.equal(g.state.hasRolled, false);
+    const listed = legalCommands(g.state, 0).map((c) => c.type);
+    assert.ok(listed.includes(card), card + ' is listed before the roll');
+    const cmd: Command =
+      card === 'playRoadBuilding' ? { type: card } : card === 'playYearOfPlenty' ? { type: card, resources: ['ore', 'ore'] } : { type: card, resource: 'ore' };
+    run(g, seat(0), cmd);
+    run(g, admin, { type: 'admin.clearPending' });
+    refused(g, seat(0), { type: 'playKnight' }, /one development card/);
+    for (const c of legalCommands(g.state, 0)) assert.ok(decide(g.state, seat(0), c, makeRng(1)).ok);
+  }
+});
+
+test('road building with no legal road spot is played and its prompt ends at once', () => {
+  const g = emptyMain();
+  g.state.players[0].dev.roadBuilding = 1;
+  const ev = run(g, seat(0), { type: 'playRoadBuilding' });
+  assert.deepEqual(ev.map((e) => e.type), ['devPlayed', 'promptCleared']);
+  assert.deepEqual(g.state.pending, []);
+  assert.equal(g.state.devPlayedThisTurn, true);
+});
+
+test('longest road: a ring of 6 is 6, and two rings sharing an edge count every edge', () => {
+  const g = emptyMain();
+  const hexes = g.state.board.hexes;
+  const ringOf = (id: string) => {
+    const ids = Object.entries(g.state.board.vertices).filter(([, v]) => v.hexes.includes(id)).map(([k]) => k);
+    return Object.keys(g.state.board.edges).filter((e) => g.state.board.edges[e].vertices.every((v) => ids.includes(v)));
+  };
+  const ring = ringOf('0,0');
+  assert.equal(ring.length, 6);
+  for (const e of ring) g.state.roads[e] = 0;
+  assert.equal(longestRoadLength(g.state, 0), 6);
+  // Add the neighbouring hex's ring: 11 edges in all, and an Euler trail uses every one.
+  const [q, r] = hexNeighbors(0, 0)[0];
+  const next = hexes.find((h) => h.id === hexId(q, r))!;
+  for (const e of ringOf(next.id)) g.state.roads[e] = 0;
+  assert.equal(Object.keys(g.state.roads).length, 11);
+  assert.equal(longestRoadLength(g.state, 0), 11);
+});
+
+test('longest road: an opponent building at a branch junction ends the trail there', () => {
+  const g = emptyMain();
+  const t = findPath(g.state, 2);
+  const tip = t.verts[2];
+  g.state.roads[t.edges[0]] = 0;
+  g.state.roads[t.edges[1]] = 0;
+  for (const o of g.state.board.vertices[tip].neighbors.filter((n) => n !== t.verts[1])) {
+    g.state.roads[edgeKey(tip, o)] = 0;
+    g.state.roads[edgeKey(o, g.state.board.vertices[o].neighbors.find((n) => n !== tip && !t.verts.includes(n))!)] = 0;
+  }
+  assert.equal(longestRoadLength(g.state, 0), 4);
+  g.state.buildings[tip] = { kind: 'settlement', owner: 1 };
+  assert.equal(longestRoadLength(g.state, 0), 2);
+  g.state.buildings[tip] = { kind: 'settlement', owner: 0 };
+  assert.equal(longestRoadLength(g.state, 0), 4, 'your own building does not block');
+});
+
+test('offerTrade needs integer seats other than your own', () => {
+  const g = emptyMain(3);
+  setHands(g, { 0: { brick: 1 } });
+  const offer = (to: number[]) => ({ type: 'offerTrade', give: { brick: 1 }, want: { ore: 1 }, to }) as Command;
+  refused(g, seat(0), offer([0]), /Bad trade partners/);
+  refused(g, seat(0), offer([1.5]), /Bad trade partners/);
+  refused(g, seat(0), offer([NaN]), /Bad trade partners/);
+  refused(g, seat(0), offer([1, 1]), /Bad trade partners/);
+  run(g, seat(0), offer([1]));
+});
+
+test('a counter to a counter keeps the proposers original broadcast offer', () => {
+  const g = emptyMain(3);
+  setHands(g, { 0: { brick: 2 }, 1: { wool: 2, ore: 1 }, 2: { ore: 1 } });
+  run(g, seat(0), { type: 'offerTrade', give: { brick: 1 }, want: { ore: 1 } });
+  const first = g.state.offers[0].id;
+  run(g, seat(1), { type: 'offerTrade', give: { wool: 1 }, want: { brick: 1 }, counterOf: first });
+  const second = g.state.offers.find((o) => o.from === 1)!.id;
+  run(g, seat(0), { type: 'offerTrade', give: { brick: 2 }, want: { wool: 1 }, counterOf: second });
+  assert.ok(g.state.offers.some((o) => o.id === first), 'original offer survives');
+  run(g, seat(2), { type: 'respondTrade', offerId: first, response: 'accept' });
+  run(g, seat(0), { type: 'confirmTrade', offerId: first, with: 2 });
+});
+
+test('admin.setCurrent is refused while a turn-bound prompt is open', () => {
+  const g = mainGame();
+  roll(g, [3, 4]);
+  refused(g, admin, { type: 'admin.setCurrent', seat: 1 }, /open prompt/);
+  run(g, admin, { type: 'admin.clearPending' });
+  run(g, admin, { type: 'admin.setCurrent', seat: 1 });
+  assert.equal(g.state.current, 1);
+});
+
+test('stealing from a victim whose hand emptied just clears the prompt', () => {
+  const g = mainGame();
+  g.state.pending = [{ kind: 'steal', seat: 0, victims: [1] }];
+  setHands(g, { 0: {}, 1: {}, 2: {} });
+  g.state.hasRolled = true;
+  const ev = run(g, seat(0), { type: 'steal', victim: 1 });
+  assert.deepEqual(ev.map((e) => e.type), ['promptCleared']);
+  assert.deepEqual(g.state.pending, []);
+});
+
+test('admin.setHand and admin.setRules validate their input', () => {
+  const g = mainGame();
+  refused(g, admin, { type: 'admin.setHand', seat: 1, hand: { ore: -1 } }, /whole numbers/);
+  refused(g, admin, { type: 'admin.setHand', seat: 1, hand: { ore: 1.5 } }, /whole numbers/);
+  refused(g, admin, { type: 'admin.setHand', seat: 1, hand: { gold: 1 } }, /known resources/);
+  run(g, admin, { type: 'admin.setRules', rules: { victoryPoints: 1, discardLimit: 0, bankRatio: 99, bogus: 1 } as never });
+  assert.deepEqual([g.state.rules.victoryPoints, g.state.rules.discardLimit, g.state.rules.bankRatio], [3, 2, 6]);
+  assert.ok(!('bogus' in g.state.rules));
+  run(g, admin, { type: 'admin.setRules', rules: { victoryPoints: 500 } });
+  assert.equal(g.state.rules.victoryPoints, 20);
+  refused(g, admin, { type: 'admin.setRules', rules: { victoryPoints: 'ten' } as never }, /Bad house rule/);
+  refused(g, admin, { type: 'admin.setRules', rules: { friendlyRobber: 1 } as never }, /Bad house rule/);
+});
+
+test('two-player games still set up and play', () => {
+  const g = mainGame(2, 5);
+  assert.equal(g.state.players.length, 2);
+  for (let i = 0; i < 6; i++) passTurn(g);
+  assert.deepEqual(replay(g.log), g.state);
 });

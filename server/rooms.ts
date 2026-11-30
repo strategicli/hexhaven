@@ -192,7 +192,7 @@ export class Rooms {
 
   private async append(r: Loaded, actor: string, events: StoredEvent[], revert: number[] = []) {
     let seq = r.events.length;
-    const rows = events.map((ev) => ({ seq: ++seq, ts: Date.now(), actor, json: JSON.stringify(ev), reverted: 0 }));
+    const rows = events.map((ev) => ({ seq: ++seq, ts: Date.now(), actor, json: JSON.stringify(ev), reverted: 0, batch: r.events.length + 1 }));
     return (await this.store.appendEvents(r.code, rows, revert)) ? undefined : CONFLICT;
   }
 
@@ -221,14 +221,16 @@ export class Rooms {
     await this.report(code, false);
   }
 
-  /** Revert the last `count` active game events (never the gameCreated event). */
+  /** Revert the last `count` active commands (batches of events; never the gameCreated event). */
   async undo(code: string, tok: string, count = 1): Promise<void> {
     const me = await this.auth(code, tok);
     if (!me.admin) throw new HttpError(403, 'Admin only');
     await this.withRetry(code, async (r) => {
       const active = r.events.filter((e) => !e.reverted && !isMeta(e) && !isCreate(e));
-      const targets = active.slice(-Math.max(1, Math.min(count, active.length))).map((t) => t.seq);
       if (!active.length) throw new HttpError(409, 'Nothing to undo');
+      const batchOf = (e: EventRow) => e.batch ?? e.seq;
+      const batches = [...new Set(active.map(batchOf))].slice(-Math.max(1, Math.floor(count) || 1));
+      const targets = active.filter((e) => batches.includes(batchOf(e))).map((t) => t.seq);
       return this.append(r, `admin:${me.seat}`, [{ type: 'meta.undo', seqs: targets }], targets);
     });
     await this.report(code, true);
@@ -267,7 +269,7 @@ export class Rooms {
       exportedAt: new Date().toISOString(),
       room: { code: r.code, name: r.name, rules: r.rules },
       seats: r.seats.map((s) => ({ seat: s.seat, name: s.name, color: s.color, admin: !!s.admin })),
-      events: r.events.map((e) => ({ seq: e.seq, ts: e.ts, actor: e.actor, reverted: !!e.reverted, event: JSON.parse(e.json) })),
+      events: r.events.map((e) => ({ seq: e.seq, ts: e.ts, actor: e.actor, reverted: !!e.reverted, batch: e.batch ?? null, event: JSON.parse(e.json) })),
       chat: chat.map(({ ts, seat, text }) => ({ ts, seat, text })),
     };
   }
@@ -290,7 +292,7 @@ export class Rooms {
           token: s.seat === claimSeat ? tok : null,
           admin: s.seat === claimSeat ? 1 : 0,
         })),
-        events: file.events.map((e, n) => ({ seq: n + 1, ts: e.ts, actor: e.actor, json: JSON.stringify(e.event), reverted: e.reverted ? 1 : 0 })),
+        events: file.events.map((e, n) => ({ seq: n + 1, ts: e.ts, actor: e.actor, json: JSON.stringify(e.event), reverted: e.reverted ? 1 : 0, batch: e.batch ?? null })),
         chat: file.chat.map((c) => ({ ts: c.ts, seat: c.seat, text: clean(c.text, 500) })),
       });
       if (ok) return { code, token: tok, seat: claimSeat };
@@ -338,7 +340,7 @@ export interface ExportFile {
   exportedAt: string;
   room: { code: string; name: string; rules: Partial<HouseRules> };
   seats: { seat: number; name: string; color: string; admin: boolean }[];
-  events: { seq: number; ts: number; actor: string; reverted: boolean; event: StoredEvent }[];
+  events: { seq: number; ts: number; actor: string; reverted: boolean; batch?: number | null; event: StoredEvent }[];
   chat: { ts: number; seat: number; text: string }[];
 }
 
