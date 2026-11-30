@@ -232,8 +232,8 @@ Every admin action is an event: it shows in the log and can itself be undone.
 
 ## 6. Hosting on Vercel (free Hobby plan)
 - **Repo:** public on GitHub (Hobby can't deploy private repos owned by an organization),
-  connected to a Vercel project. Every push to `main` deploys; other branches get preview
-  URLs.
+  deployed to a Vercel project from the CLI only (`vercel deploy --prod`). The project is
+  deliberately not connected to GitHub, so pushes never deploy (Brandon, 2026-11-30).
 - **Build:** `vercel.json` → `npm run vercel-build` = `check` → Vite build →
   `scripts/build-vercel.ts`. That writes a Build Output API v3 bundle: static files to the
   CDN, one `nodejs24.x` function for `/api/*` (streaming on, `maxDuration` 300), and SPA
