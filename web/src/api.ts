@@ -42,7 +42,6 @@ export const api = {
   command: (code: string, command: Command | AdminCommand) => call('POST', `/api/rooms/${code}/command`, { command }, code),
   addBot: (code: string, level: string) => call<{ seat: number; name: string }>("POST", `/api/rooms/${code}/bots`, { level }, code),
   removeBot: (code: string, seat: number) => call("DELETE", `/api/rooms/${code}/bots/${seat}`, undefined, code),
-  nudge: (code: string) => call("POST", `/api/rooms/${code}/bots/run`, {}, code),
   undo: (code: string, count = 1) => call('POST', `/api/rooms/${code}/undo`, { count }, code),
   chat: (code: string, text: string) => call('POST', `/api/rooms/${code}/chat`, { text }, code),
   importFile: (file: unknown) => call<{ code: string; token: string }>('POST', '/api/rooms/import', { file, seat: 0 }),

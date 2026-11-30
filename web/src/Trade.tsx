@@ -52,7 +52,7 @@ export function BankTrade({ code, state, me, canTrade }: { code: string; state: 
 }
 
 /** Compose an offer to other players with taps. */
-export function Composer(props: { code: string; state: GameState; me: number; draft: Draft; setDraft: (d: Draft) => void; canTrade: boolean }) {
+export function Composer(props: { code: string; state: GameState; me: number; draft: Draft; setDraft: (d: Draft) => void; canTrade: boolean; freeToAct: boolean }) {
   const { code, state, me, draft, setDraft } = props;
   const [run, err] = useRun();
   const hand = state.players[me].hand;
@@ -69,7 +69,10 @@ export function Composer(props: { code: string; state: GameState; me: number; dr
     setDraft({ ...draft, [side]: next, [other]: o });
   };
   const counter = draft.counterOf !== undefined;
-  const ok = props.canTrade && handTotal(draft.give) > 0 && handTotal(draft.want) > 0 && canAfford(hand, draft.give);
+  // The engine lets anyone answer an offer with a counter once the dice are rolled and no step is open.
+  // Only the current player can start a new offer.
+  const canSend = counter ? props.freeToAct : props.canTrade;
+  const ok = canSend && handTotal(draft.give) > 0 && handTotal(draft.want) > 0 && canAfford(hand, draft.give);
   const toggle = (seat: number) => setDraft({ ...draft, to: draft.to.includes(seat) ? draft.to.filter((s) => s !== seat) : [...draft.to, seat] });
   const row = (side: 'give' | 'want') => (
     <div class="res-row">
@@ -100,7 +103,7 @@ export function Composer(props: { code: string; state: GameState; me: number; dr
             <button class={draft.to.length === 0 ? 'chip on' : 'chip'} data-testid="trade-to-everyone" onClick={() => setDraft({ ...draft, to: [] })}><Icon name="users" size={16} /> Everyone</button>
             {others.map((p) => (
               <button key={p.seat} class={draft.to.includes(p.seat) ? 'chip on' : 'chip'} data-testid={`trade-to-${p.seat}`} onClick={() => toggle(p.seat)}>
-                <span class="swatch" style={{ background: p.color }} /> {p.name}
+                <Icon name="user" size={16} /> <span class="swatch" style={{ background: p.color }} /> {p.name}
               </button>
             ))}
           </div>
@@ -116,7 +119,7 @@ export function Composer(props: { code: string; state: GameState; me: number; dr
         </button>
         <button data-testid="trade-clear" onClick={() => setDraft(emptyDraft())}><Icon name="trash" /> Clear</button>
       </div>
-      {!props.canTrade && <p class="muted small">You can trade after you roll, on your turn.</p>}
+      {!canSend && <p class="muted small">{counter ? 'You can send a counter offer once the dice are rolled and no step is open.' : 'You can trade after you roll, on your turn.'}</p>}
       <Err text={err} />
     </div>
   );

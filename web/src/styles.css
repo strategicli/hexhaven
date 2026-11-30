@@ -34,7 +34,7 @@ button, .button { cursor: pointer; display: inline-flex; align-items: center; ju
 button:disabled { opacity: 0.45; cursor: default; }
 button:focus-visible, .button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
 button.primary, .button.primary { background: var(--accent); color: #1b1b1b; border: none; font-weight: 700; }
-button.link { background: none; border: none; padding: 0 8px; }
+button.link { background: none; border: none; padding: 0 8px; min-width: 44px; }
 button.good { background: #2b6b3f; border-color: #3f9a58; }
 button.sel { outline: 2px solid var(--accent); }
 input { background: #0f1d27; width: 100%; }
@@ -46,6 +46,7 @@ input { background: #0f1d27; width: 100%; }
 .grow { flex: 1; min-width: 0; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row input { flex: 1; }
+.ok { color: var(--good); display: flex; gap: 6px; align-items: center; font-weight: 600; }
 .err { color: var(--danger); display: flex; gap: 6px; align-items: center; font-weight: 600; font-size: 0.92em; }
 
 .home { max-width: 420px; margin: 0 auto; padding: 24px 16px; display: flex; flex-direction: column; gap: 12px; }
@@ -57,7 +58,7 @@ input { background: #0f1d27; width: 100%; }
 .small-link { color: var(--accent); font-size: 0.9em; }
 .whoami { margin: 0; padding: 12px 14px; border-radius: var(--radius); background: var(--panel); }
 .seats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.seats li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border-radius: var(--radius); min-height: 48px; }
+.seats li { flex-wrap: wrap; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border-radius: var(--radius); min-height: 48px; }
 
 .room { display: flex; flex-direction: column; height: 100dvh; }
 .bar { display: flex; align-items: center; gap: 10px; padding: 2px 10px; padding-top: max(2px, env(safe-area-inset-top)); background: var(--panel); }
@@ -85,6 +86,16 @@ input { background: #0f1d27; width: 100%; }
 .board { width: 100%; height: 100%; max-height: 100%; touch-action: manipulation; }
 .side { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; background: var(--panel); border-radius: var(--radius) var(--radius) 0 0; padding: 8px; padding-bottom: max(8px, env(safe-area-inset-bottom)); gap: 8px; }
 .side > * { flex: none; }
+/* Hand and the main button never scroll away; only the tab content scrolls. */
+.side { overflow: hidden; }
+.side-fixed { display: flex; flex-direction: column; gap: 8px; }
+.side-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.side-scroll > * { flex: none; }
+.tabpanel { display: flex; flex-direction: column; gap: 8px; }
+/* Short phones: smaller board and a tighter hand so the prompt area keeps some room. */
+@media (max-height: 700px) {
+  .board-wrap { height: min(100vw, 38dvh); }
+}
 
 @media (min-width: 900px) {
   .main { flex-direction: row; }
@@ -94,12 +105,12 @@ input { background: #0f1d27; width: 100%; }
 }
 
 .tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.tabs button { flex: 1 0 60px; min-height: 40px; padding: 0 6px; background: var(--panel2); font-size: 0.85rem; }
+.tabs button { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 2px 2px; flex-direction: column; gap: 0; background: var(--panel2); font-size: 0.72rem; line-height: 1.1; }
 .tabs button.on { background: #2c5877; border-color: var(--accent); }
 
 .box { background: var(--panel2); border-radius: var(--radius); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { min-height: 40px; border-radius: 999px; padding: 0 12px; background: #23465f; }
+.chip { min-height: 44px; border-radius: 999px; padding: 0 12px; background: #23465f; }
 .chip.on { background: var(--accent); color: #1b1b1b; border-color: var(--accent); font-weight: 700; }
 .chip.static { display: inline-flex; align-items: center; gap: 4px; border: 1px solid #36566d; font-size: 0.9rem; }
 .chip.decline { color: var(--danger); }
@@ -137,7 +148,8 @@ input { background: #0f1d27; width: 100%; }
 .res .em { font-size: 1.35rem; }
 .res b { font-size: 0.95rem; min-height: 1.1em; }
 .res.on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
-.mini { position: absolute; top: -6px; right: -4px; min-height: 28px; width: 28px; padding: 0; border-radius: 50%; background: #0f1d27; }
+.mini { position: absolute; top: -14px; right: -12px; min-height: 44px; width: 44px; padding: 0; background: none; border: none; }
+.mini .icon { box-sizing: content-box; padding: 6px; border-radius: 50%; background: #0f1d27; border: 1px solid #36566d; }
 
 .build-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .build { flex-direction: column; min-height: 96px; gap: 2px; padding: 6px; }
@@ -182,3 +194,12 @@ input { background: #0f1d27; width: 100%; }
 @keyframes pulse { 50% { transform: scale(1.35); } }
 @keyframes fade { 50% { opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { .target-vertex, .target-edge, .target-hex { animation: none; } }
+
+/* Short phones: tighter hand and strip so the prompt area keeps some room. */
+@media (max-height: 700px) {
+  .players li { padding: 2px 6px; }
+  .rcard { flex-flow: row wrap; justify-content: center; align-items: center; column-gap: 4px; padding: 2px; }
+  .rcard small { flex-basis: 100%; text-align: center; }
+  .hand { padding: 6px; gap: 2px; }
+  .actions .big { min-height: 48px; }
+}

@@ -6,15 +6,41 @@ export const ICON: Record<string, string> = { brick: '🧱', lumber: '🪵', woo
 export const LABEL: Record<string, string> = { brick: 'Brick', lumber: 'Lumber', wool: 'Wool', grain: 'Grain', ore: 'Ore' };
 export const RES_COLOR: Record<string, string> = { brick: '#b8532a', lumber: '#2d6a2d', wool: '#6fa84c', grain: '#b8891f', ore: '#6d6d78' };
 
-/** Turn the engine's log line into friendlier wording. */
-export function prettyLog(text: string): string {
+const TERRAIN_WORD: Record<string, string> = { hills: 'hills', forest: 'forest', pasture: 'pasture', fields: 'fields', mountains: 'mountains', desert: 'desert' };
+const RULE_WORD: Record<string, (v: string) => string> = {
+  victoryPoints: (v) => `Points to win changed to ${v}`,
+  discardLimit: (v) => `Cards you can keep on a 7 changed to ${v}`,
+  friendlyRobber: (v) => `Friendly robber turned ${v === 'true' ? 'on' : 'off'}`,
+  balancedSixEight: (v) => `Keep 6s and 8s apart turned ${v === 'true' ? 'on' : 'off'}`,
+  tradeBetweenNonCurrent: (v) => `Trading off-turn turned ${v === 'true' ? 'on' : 'off'}`,
+  bankRatio: (v) => `Bank trades now cost ${v} for 1`,
+};
+
+/** "the 6 fields", "the desert" */
+export function tileName(h: { terrain: string; number: number | null } | undefined): string {
+  if (!h) return '';
+  const t = TERRAIN_WORD[h.terrain] ?? h.terrain;
+  return h.number ? `the ${h.number} ${t}` : `the ${t}`;
+}
+
+/** Turn the engine's log line into friendlier wording. `tile` is where the robber went, when known. */
+export function prettyLog(text: string, tile = ''): string {
   let t = text
-    .replace('built a settlement', 'built a house')
+    .replace(/settlements/g, 'houses')
+    .replace(/settlement/g, 'house')
     .replace(/ — robber!$/, ': the robber is coming!')
-    .replace(' — no production', ': nobody got anything');
+    .replace(' — no production', ': nobody got anything')
+    .replace(/ has no more roads to place$/, ' had nothing left to do on that step, so it was skipped')
+    .replace(/ moved the robber$/, tile ? ` moved the robber to ${tile}` : ' moved the robber')
+    .replace('Admin cleared the waiting prompts', 'The host skipped the waiting steps')
+    .replace(/^Admin changed house rules: (.+)$/, (_m, list: string) =>
+      list.split(', ').map((kv) => {
+        const [k, v = ''] = kv.split('=');
+        return RULE_WORD[k]?.(v) ?? `Rule ${k} changed to ${v}`;
+      }).join('. '));
   const i = t.indexOf(' — ');
   if (i > 0) {
-    const parts = t.slice(i + 3).split('; ').map((p) => p.replace(/^(.+?) \+(.+)$/, '$1 got $2'));
+    const parts = t.slice(i + 3).split('; ').map((p) => p.replace(/^(.+?) +(.+)$/, '$1 got $2'));
     t = `${t.slice(0, i)}: ${parts.join(', ')}`;
   }
   return t;
