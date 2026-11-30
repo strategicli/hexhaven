@@ -243,7 +243,7 @@ export class Rooms {
     if (!this.results) return;
     const r = await this.load(code);
     if (!r.seats.some((s) => typeof s.person === 'number')) return;
-    const matchId = `hexhaven:${r.code}`;
+    const matchId = `hexhaven-${r.code}`;
     const players = resultFor(r.state, r.seats);
     if (players) await this.results.record(matchId, players, { room: r.code, turns: r.state?.turn ?? 0 });
     else if (afterUndo) await this.results.withdraw(matchId);

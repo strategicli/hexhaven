@@ -89,7 +89,7 @@ describe('results', () => {
     await rooms.command(host.code, host.token, { type: 'roll' });
     assert.deepEqual(sink.calls, []);
     await rooms.undo(host.code, host.token, 1);
-    assert.deepEqual(sink.calls, [`withdraw hexhaven:${host.code}`]);
+    assert.deepEqual(sink.calls, [`withdraw hexhaven-${host.code}`]);
 
     const guests = await rooms.create('Guests', 'Ann');
     await rooms.join(guests.code, 'Ben');

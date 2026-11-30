@@ -9,7 +9,11 @@ const ICON: Record<string, string> = { brick: '🧱', lumber: '🪵', wool: '�
 function useFamily(): Family | null {
   const [family, setFamily] = useState<Family | null>(null);
   useEffect(() => {
-    api.family().then(setFamily, () => setFamily(null));
+    api.family().then((f) => {
+      setFamily(f);
+      // Visiting the hub's /api/me renews the year-long sign-in cookie, so playing here keeps you signed in.
+      if (f.person) fetch(`${f.hub}/api/me`, { credentials: 'include' }).catch(() => {});
+    }, () => setFamily(null));
   }, []);
   return family;
 }
