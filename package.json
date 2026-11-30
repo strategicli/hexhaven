@@ -20,6 +20,7 @@
     "sim:bots": "node scripts/botsim.ts",
     "sim:bots:quick": "node scripts/botsim.ts --quick",
     "smoke": "node scripts/smoke.ts",
+    "e2e": "playwright test",
     "check": "npm run typecheck && npm test && npm run sim && npm run sim:bots:quick && npm run smoke"
   },
   "devDependencies": {

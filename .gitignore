@@ -10,3 +10,6 @@ data/
 .vercel
 .env*
 .claude/worktrees/
+test-results/
+test-results-shots/
+playwright-report/
