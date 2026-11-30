@@ -3,6 +3,7 @@ import { api, setToken } from './api.ts';
 import { useFamily, WhoAmI } from './family.tsx';
 import { Icon } from './icons.tsx';
 import { Room } from './Room.tsx';
+import { Err } from './util.tsx';
 
 const roomCodeFromPath = () => /^\/r\/([A-Za-z0-9]{5})/.exec(location.pathname)?.[1]?.toUpperCase() ?? null;
 
@@ -17,7 +18,7 @@ export function App() {
     history.pushState(null, '', c ? `/r/${c}` : '/');
     setCode(c);
   };
-  return code ? <Room code={code} onLeave={() => go(null)} /> : <Home onEnter={go} />;
+  return code ? <Room key={code} code={code} onLeave={() => go(null)} /> : <Home onEnter={go} />;
 }
 
 // ---- Home: create / join / import ------------------------------------------
@@ -25,12 +26,14 @@ export function App() {
 function Home({ onEnter }: { onEnter: (code: string) => void }) {
   const [name, setName] = useState(localStorage.getItem('hh:name') ?? '');
   const [joinCode, setJoinCode] = useState('');
-  const [error, setError] = useState('');
+  const [createErr, setCreateErr] = useState('');
+  const [importErr, setImportErr] = useState('');
   const family = useFamily();
   const signedIn = !!family?.person;
   const remember = () => localStorage.setItem('hh:name', name.trim());
 
   const create = async () => {
+    setCreateErr('');
     try {
       remember();
       const who = family?.person?.name ?? name.trim();
@@ -38,16 +41,17 @@ function Home({ onEnter }: { onEnter: (code: string) => void }) {
       setToken(r.code, r.token);
       onEnter(r.code);
     } catch (e) {
-      setError((e as Error).message);
+      setCreateErr((e as Error).message);
     }
   };
   const importFile = async (file: File) => {
+    setImportErr('');
     try {
       const r = await api.importFile(JSON.parse(await file.text()));
       setToken(r.code, r.token);
       onEnter(r.code);
     } catch (e) {
-      setError((e as Error).message);
+      setImportErr((e as Error).message);
     }
   };
 
@@ -60,6 +64,7 @@ function Home({ onEnter }: { onEnter: (code: string) => void }) {
       <button class="primary" data-testid="create-game" disabled={!signedIn && !name.trim()} onClick={create}>
         <Icon name="plus" /> Create a game
       </button>
+      <Err text={createErr} />
       <div class="row">
         <input data-testid="join-code" placeholder="Room code" value={joinCode} maxLength={5} onInput={(e) => setJoinCode(e.currentTarget.value.toUpperCase())} />
         <button data-testid="join-button" disabled={joinCode.length !== 5} onClick={() => (remember(), onEnter(joinCode))}>
@@ -67,10 +72,10 @@ function Home({ onEnter }: { onEnter: (code: string) => void }) {
         </button>
       </div>
       <label class="file">
-        Import a saved game
+        <span><Icon name="file-arrow-up" /> Import a saved game</span>
         <input type="file" accept="application/json,.json" onChange={(e) => e.currentTarget.files?.[0] && importFile(e.currentTarget.files[0])} />
       </label>
-      {error && <p class="error">{error}</p>}
+      <Err text={importErr} />
     </main>
   );
 }

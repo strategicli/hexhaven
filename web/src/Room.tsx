@@ -23,7 +23,8 @@ function useReplay(room: RoomView | null): { view: RoomView | null; thinking: st
     setView(v);
   };
   useEffect(() => {
-    if (!room || room.version === handled.current) return;
+    // Older or repeated updates (a slow fetch landing after the stream) must not replay or roll the board back.
+    if (!room || room.version <= handled.current) return;
     handled.current = room.version;
     clearTimeout(timer.current);
     const cur = viewRef.current;
@@ -124,7 +125,11 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
 function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isAdmin: boolean; onJoined: () => void }) {
   const { room, code, mySeat, isAdmin } = props;
   const [name, setName] = useState(localStorage.getItem('hh:name') ?? '');
-  const [run, err] = useRun();
+  const [runJoin, joinErr] = useRun();
+  const [runBot, botErr] = useRun();
+  const [runRemove, removeErr] = useRun();
+  const [runStart, startErr] = useRun();
+  const [copied, setCopied] = useState('');
   const family = useFamily();
   const signedIn = !!family?.person;
   const link = `${location.origin}/r/${code}`;
@@ -134,15 +139,23 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
   const refresh = async () => {
     await props.onJoined();
   };
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied('Copied');
+    } catch {
+      setCopied('Could not copy. Select the link below and copy it by hand.');
+    }
+  };
   const join = (seat?: number) =>
-    run(async () => {
+    runJoin(async () => {
       const r = await api.join(code, name, seat);
       setToken(code, r.token);
       if (!signedIn) localStorage.setItem('hh:name', name.trim());
       await refresh();
     });
   // Lobby changes come through the stream; refetch right away so the host sees them at once.
-  const change = (fn: () => Promise<unknown>) =>
+  const change = (run: typeof runBot, fn: () => Promise<unknown>) =>
     run(async () => {
       await fn();
       await refresh();
@@ -163,8 +176,9 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
               {s.seat === mySeat && <span class="muted"> (you)</span>}
             </span>
             {isAdmin && last && s.seat === last.seat && s.bot && (
-              <button data-testid={`remove-bot-${s.seat}`} onClick={() => change(() => api.removeBot(code, s.seat))}><Icon name="trash" /> Remove</button>
+              <button data-testid={`remove-bot-${s.seat}`} onClick={() => change(runRemove, () => api.removeBot(code, s.seat))}><Icon name="trash" /> Remove</button>
             )}
+            {isAdmin && last && s.seat === last.seat && s.bot && <Err text={removeErr} />}
           </li>
         ))}
       </ul>
@@ -176,6 +190,7 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
           ) : (
             <button class="primary" data-testid="join-game" disabled={full || (!signedIn && !name.trim())} onClick={() => join()}><Icon name="sign-in" /> Join game</button>
           )}
+          <Err text={joinErr} />
         </>
       )}
       {isAdmin && !full && (
@@ -183,21 +198,23 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
           <h3><Icon name="robot" /> Add computer player</h3>
           <div class="row">
             {(['easy', 'medium', 'hard'] as const).map((l) => (
-              <button key={l} data-testid={`add-bot-${l}`} onClick={() => change(() => api.addBot(code, l))}><Icon name="plus" /> {l[0].toUpperCase() + l.slice(1)}</button>
+              <button key={l} data-testid={`add-bot-${l}`} onClick={() => change(runBot, () => api.addBot(code, l))}><Icon name="plus" /> {l[0].toUpperCase() + l.slice(1)}</button>
             ))}
           </div>
+          <Err text={botErr} />
         </div>
       )}
-      <button onClick={() => navigator.clipboard?.writeText(link)}><Icon name="copy" /> Copy invite link</button>
+      <button data-testid="copy-link" onClick={copyLink}><Icon name="copy" /> Copy invite link</button>
+      {copied && <p class={copied === 'Copied' ? 'ok small' : 'err'} role="status" data-testid="copy-result"><Icon name={copied === 'Copied' ? 'check-circle' : 'prohibit'} size={16} /> {copied}</p>}
       <p class="muted small">{link}</p>
       {isAdmin && (
-        <button class="primary" data-testid="start-game" disabled={room.seats.length < 3} onClick={() => change(() => api.start(code))}>
+        <button class="primary" data-testid="start-game" disabled={room.seats.length < 3} onClick={() => change(runStart, () => api.start(code))}>
           <Icon name="play" /> Start game ({room.seats.length} players)
         </button>
       )}
+      {isAdmin && <Err text={startErr} />}
       {isAdmin && room.seats.length < 3 && <p class="muted small">You need 3 or 4 players. Add a computer player or share the invite link.</p>}
       {!isAdmin && <p class="muted small">The host will start the game.</p>}
-      <Err text={err} />
     </main>
   );
 }
