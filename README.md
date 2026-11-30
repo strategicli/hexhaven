@@ -4,7 +4,7 @@ A private hex trading game (Settlers-style) for friends and family. It's hosted 
 free plan with a free Neon Postgres database. Every game is saved, exportable and
 admin-adjustable.
 
-**Status:** M0 (skeleton) is done. The base-game rules are M1. See [PLAN.md](PLAN.md) for the
+**Status:** M0 (skeleton) and M1 (complete base-game rules engine) are done. The playable UI is M2. See [PLAN.md](PLAN.md) for the
 full plan, architecture and milestones.
 
 ## Stack

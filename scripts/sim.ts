@@ -1,93 +1,237 @@
-// Random-play simulation. Plays many games through decide/apply with random
-// admin interventions and undos, asserting invariants after every event.
-//   node scripts/sim.ts [--games 200] [--turns 300] [--seed 1]
+// Random-bot simulation. Bots play whole games to a winner through decide/apply,
+// with random trades, admin interventions and undos, asserting invariants after
+// every event.
+//   node scripts/sim.ts [--games 200] [--steps 6000] [--seed 1] [--replay-every 40]
 
 import { parseArgs } from 'node:util';
 import {
   apply,
   BANK_PER_RESOURCE,
+  COSTS,
+  canAfford,
   createGameEvent,
+  DEV_CARDS,
+  DEV_DECK,
   decide,
+  handTotal,
+  legalCommands,
+  legalSettlementSpots,
+  longestRoadLength,
   makeRng,
+  PIECE_LIMITS,
+  pieceCount,
   replay,
   RESOURCES,
+  tradeRatio,
+  victoryPoints,
+  type Actor,
   type AdminCommand,
   type Command,
   type GameEvent,
   type GameState,
+  type Resource,
+  type Rng,
 } from '../engine/index.ts';
 
 const { values } = parseArgs({
   options: {
     games: { type: 'string', default: '200' },
-    turns: { type: 'string', default: '200' },
+    steps: { type: 'string', default: '6000' }, // decisions per game before we give up
     seed: { type: 'string', default: '1' },
+    'replay-every': { type: 'string', default: '40' },
   },
 });
-
 const games = Number(values.games);
-const turns = Number(values.turns);
+const maxSteps = Number(values.steps);
+const replayEvery = Number(values['replay-every']);
 const master = makeRng(Number(values.seed));
-let eventsTotal = 0;
-const t0 = performance.now();
 
-function check(state: GameState, log: GameEvent[], ctx: string) {
+const t0 = performance.now();
+let eventsTotal = 0;
+let won = 0;
+let failures = 0;
+const stats: Record<string, number> = {};
+const bump = (k: string) => (stats[k] = (stats[k] ?? 0) + 1);
+
+function check(state: GameState, log: GameEvent[], ctx: string): void {
   for (const r of RESOURCES) {
     const held = state.players.reduce((a, p) => a + p.hand[r], 0);
     if (held + state.bank[r] !== BANK_PER_RESOURCE) throw new Error(`${ctx}: ${r} not conserved`);
     if (state.bank[r] < 0 || state.players.some((p) => p.hand[r] < 0)) throw new Error(`${ctx}: negative ${r}`);
   }
+  let devTotal = 0;
+  for (const c of DEV_CARDS) {
+    const inPlay = state.devDeck[c] + state.players.reduce((a, p) => a + p.dev[c] + p.played[c], 0);
+    if (inPlay !== DEV_DECK[c]) throw new Error(`${ctx}: ${c} cards not conserved`);
+    if (state.devDeck[c] < 0 || state.players.some((p) => p.dev[c] < 0 || p.devNew[c] < 0 || p.devNew[c] > p.dev[c])) {
+      throw new Error(`${ctx}: bad dev count`);
+    }
+    devTotal += inPlay;
+  }
+  if (devTotal !== 25) throw new Error(`${ctx}: deck is not 25 cards`);
+  for (const p of state.players) {
+    const c = pieceCount(state, p.seat);
+    if (c.road > PIECE_LIMITS.road || c.settlement > PIECE_LIMITS.settlement || c.city > PIECE_LIMITS.city) {
+      throw new Error(`${ctx}: piece limit broken by seat ${p.seat}`);
+    }
+  }
+  const lens = state.players.map((p) => longestRoadLength(state, p.seat));
+  const maxLen = Math.max(...lens);
+  if (state.longestRoad !== null && (lens[state.longestRoad] < 5 || lens[state.longestRoad] < maxLen)) throw new Error(`${ctx}: bad longest road holder`);
+  if (state.longestRoad === null && lens.filter((l) => l === maxLen && l >= 5).length === 1) throw new Error(`${ctx}: longest road unclaimed`);
+  const knights = state.players.map((p) => p.played.knight);
+  const maxK = Math.max(...knights);
+  if (state.largestArmy !== null && (knights[state.largestArmy] < 3 || knights[state.largestArmy] < maxK)) throw new Error(`${ctx}: bad largest army holder`);
+  if (state.largestArmy === null && maxK >= 3) throw new Error(`${ctx}: largest army unclaimed`);
   if (state.current < 0 || state.current >= state.players.length) throw new Error(`${ctx}: bad current seat`);
   if (state.seq !== log.length) throw new Error(`${ctx}: seq ${state.seq} != log ${log.length}`);
+  if (state.phase === 'over') {
+    if (state.winner === null || state.winner === undefined) throw new Error(`${ctx}: over without a winner`);
+    if (victoryPoints(state, state.winner, { includeHidden: true }) < state.rules.victoryPoints) throw new Error(`${ctx}: winner has too few VP`);
+  }
 }
+
+const pickOne = <T>(rng: Rng, xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)];
+
+/** Random-but-purposeful bot move for `seat` (always a legal command). */
+function botMove(state: GameState, seat: number, rng: Rng): Command {
+  const legal = legalCommands(state, seat);
+  if (!legal.length) throw new Error(`seat ${seat} has no legal command (phase ${state.phase}, pending ${JSON.stringify(state.pending)})`);
+  const of = (t: Command['type']) => legal.filter((c) => c.type === t);
+  if (state.phase === 'setup' || state.pending.length || !state.hasRolled) {
+    const knight = of('playKnight');
+    if (!state.pending.length && state.phase === 'main' && knight.length && rng() < 0.3) return knight[0];
+    return pickOne(rng, legal);
+  }
+  const p = state.players[seat];
+  const spots = legalSettlementSpots(state, seat).length;
+  for (const [t, chance] of [['placeCity', 0.95], ['placeSettlement', 0.95], ['buyDevCard', 0.7]] as const) {
+    const c = of(t);
+    if (c.length && rng() < chance) return pickOne(rng, c);
+  }
+  for (const t of ['playKnight', 'playMonopoly', 'playYearOfPlenty', 'playRoadBuilding'] as const) {
+    const c = of(t);
+    if (c.length && rng() < 0.6) return pickOne(rng, c);
+  }
+  const roads = of('placeRoad');
+  if (roads.length && (spots === 0 || rng() < 0.3) && rng() < 0.8) return pickOne(rng, roads);
+  // Bank trade toward the thing we want most.
+  const target = Object.values(state.buildings).some((b) => b.owner === seat && b.kind === 'settlement') ? COSTS.city : COSTS.settlement;
+  const missing = RESOURCES.filter((r) => (p.hand[r] ?? 0) < (target[r] ?? 0));
+  const trades = of('bankTrade').filter((c) => c.type === 'bankTrade' && missing.includes(c.get) && p.hand[c.give] - tradeRatio(state, seat, c.give) >= (target[c.give] ?? 0));
+  if (trades.length && rng() < 0.7) return pickOne(rng, trades);
+  return of('endTurn')[0];
+}
+
+/** Run a full offer, respond, confirm/cancel cycle at random. Returns events applied via `emit`. */
+function randomTrade(state: GameState, rng: Rng, run: (actor: Actor, c: Command | AdminCommand, mustWork?: boolean) => void): void {
+  const me = state.current;
+  const mine = RESOURCES.filter((r) => state.players[me].hand[r] > 0);
+  if (!mine.length) return;
+  const give = pickOne(rng, mine);
+  const want = pickOne(rng, RESOURCES.filter((r) => r !== give));
+  const offerId = state.nextOffer;
+  const others = state.players.map((p) => p.seat).filter((s) => s !== me);
+  const to = rng() < 0.5 ? undefined : [pickOne(rng, others)];
+  run({ kind: 'seat', seat: me }, { type: 'offerTrade', give: { [give]: 1 }, want: { [want]: 1 }, ...(to ? { to } : {}) }, true);
+  bump('trade offered');
+  for (const s of to ?? others) {
+    const roll = rng();
+    const afford = canAfford(cur().players[s].hand, { [want]: 1 });
+    if (roll < 0.1) run({ kind: 'seat', seat: s }, { type: 'respondTrade', offerId, response: 'decline' }, true);
+    else if (roll < 0.2 && handTotal(cur().players[s].hand) > 1) {
+      const sg = pickOne(rng, RESOURCES.filter((r) => cur().players[s].hand[r] > 0 && r !== give));
+      if (sg) {
+        run({ kind: 'seat', seat: s }, { type: 'offerTrade', give: { [sg]: 1 }, want: { [give]: 1 }, counterOf: offerId });
+        bump('trade countered');
+        return;
+      }
+    } else if (afford) run({ kind: 'seat', seat: s }, { type: 'respondTrade', offerId, response: 'accept' }, true);
+    else {
+      run({ kind: 'seat', seat: s }, { type: 'respondTrade', offerId, response: 'accept' }); // must be rejected
+      if (cur().offers.find((o) => o.id === offerId)?.responses[s] === 'accept') throw new Error('accepted a trade they cannot afford');
+    }
+  }
+  const offer = cur().offers.find((o) => o.id === offerId);
+  const yes = offer ? Object.entries(offer.responses).filter(([, r]) => r === 'accept').map(([s]) => +s) : [];
+  if (yes.length && rng() < 0.8) {
+    run({ kind: 'seat', seat: me }, { type: 'confirmTrade', offerId, with: pickOne(rng, yes) }, true);
+    bump('trade completed');
+  } else if (offer) run({ kind: 'seat', seat: me }, { type: 'cancelTrade', offerId }, true);
+}
+
+let cur: () => GameState = () => {
+  throw new Error('no game');
+};
 
 for (let g = 0; g < games; g++) {
   const rng = makeRng(Math.floor(master() * 2 ** 32));
-  const players = 2 + Math.floor(rng() * 3);
+  const players = 3 + Math.floor(rng() * 2);
   let log: GameEvent[] = [createGameEvent({ players: Array.from({ length: players }, (_, i) => ({ name: `P${i}` })), seed: g })];
   let state = apply(null, log[0]);
+  cur = () => state;
+  let step = 0;
+  const ctx = () => `game ${g} step ${step} (seed ${values.seed})`;
 
-  // M0 has no building yet; scatter some settlements/cities so production happens.
-  const verts = Object.keys(state.board.vertices);
-  for (let i = 0; i < players * 2; i++) {
-    state.buildings[verts[Math.floor(rng() * verts.length)]] = { kind: rng() < 0.3 ? 'city' : 'settlement', owner: i % players };
-  }
-  const buildings = structuredClone(state.buildings);
-
-  for (let t = 0; t < turns * 2; t++) {
-    const ctx = `game ${g} step ${t}`;
-    const roll = rng();
-    let actor: Parameters<typeof decide>[1] = { kind: 'seat', seat: state.current };
-    let cmd: Command | AdminCommand = state.hasRolled ? { type: 'endTurn' } : { type: 'roll' };
-    if (roll < 0.03) {
-      actor = { kind: 'admin', seat: 0 };
-      cmd = { type: 'admin.forceDice', dice: [1 + Math.floor(rng() * 6), 1 + Math.floor(rng() * 6)] };
-    } else if (roll < 0.05) {
-      actor = { kind: 'admin', seat: 0 };
-      const seat = Math.floor(rng() * players);
-      cmd = { type: 'admin.setHand', seat, hand: { [RESOURCES[Math.floor(rng() * 5)]]: Math.floor(rng() * 3) } };
-    } else if (roll < 0.07 && log.length > 2) {
-      // Undo: drop the last 1-3 events and replay.
-      log = log.slice(0, Math.max(1, log.length - 1 - Math.floor(rng() * 3)));
-      state = replay(log)!;
-      state.buildings = structuredClone(buildings);
-      check(state, log, ctx + ' (undo)');
-      continue;
-    }
+  /** Decide + apply one command; checks invariants after every event. */
+  const run = (actor: Actor, cmd: Command | AdminCommand, mustWork = false): boolean => {
     const res = decide(state, actor, cmd, rng);
-    if (!res.ok) continue; // e.g. bank can't cover a random setHand; that's fine
+    if (!res.ok) {
+      if (mustWork) throw new Error(`${ctx()}: ${JSON.stringify(cmd)} was refused: ${res.error}`);
+      return false;
+    }
     for (const e of res.events) {
       state = apply(state, e);
       log.push(e);
       eventsTotal++;
+      bump(e.type);
+      check(state, log, `${ctx()} after ${e.type}`);
+      if (log.length % replayEvery === 0 && JSON.stringify(replay(log)) !== JSON.stringify(state)) throw new Error(`${ctx()}: replay diverged`);
     }
-    check(state, log, ctx);
-  }
+    return true;
+  };
 
-  const replayed = replay(log)!;
-  replayed.buildings = state.buildings;
-  if (JSON.stringify(replayed) !== JSON.stringify(state)) throw new Error(`game ${g}: replay diverged`);
+  try {
+    for (; step < maxSteps && state.phase !== 'over'; step++) {
+      const roll = rng();
+      if (state.phase === 'main' && roll < 0.02) {
+        run({ kind: 'admin', seat: 0 }, { type: 'admin.forceDice', dice: [1 + Math.floor(rng() * 6), 1 + Math.floor(rng() * 6)] });
+      } else if (state.phase === 'main' && roll < 0.03) {
+        const seat = Math.floor(rng() * players);
+        run({ kind: 'admin', seat: 0 }, { type: 'admin.setHand', seat, hand: { [pickOne(rng, RESOURCES)]: Math.floor(rng() * 4) } });
+      } else if (roll < 0.035 && log.length > 3) {
+        // Undo: drop the last 1-3 events and replay (the server's undo does the same).
+        log = log.slice(0, Math.max(1, log.length - 1 - Math.floor(rng() * 3)));
+        state = replay(log)!;
+        check(state, log, `${ctx()} (undo)`);
+        bump('undo');
+        continue;
+      } else if (state.phase === 'main' && state.hasRolled && !state.pending.length && roll < 0.12) {
+        randomTrade(state, rng, run);
+        continue;
+      }
+      const discarder = state.pending.find((x) => x.kind === 'discard');
+      const seat = discarder ? discarder.seat : state.current;
+      const cmd = botMove(state, seat, rng);
+      // legalCommands is a promise: sample-check that all of it passes decide().
+      if (step % 8 === 0) {
+        for (const c of legalCommands(state, seat)) {
+          if (!decide(state, { kind: 'seat', seat }, c, rng).ok) throw new Error(`${ctx()}: legalCommands offered ${JSON.stringify(c)} but decide refused it`);
+        }
+      }
+      run({ kind: 'seat', seat }, cmd, true);
+    }
+    if (JSON.stringify(replay(log)) !== JSON.stringify(state)) throw new Error(`${ctx()}: replay diverged at game end`);
+    if (state.phase === 'over') won++;
+    else console.log(`game ${g}: no winner after ${step} steps (turn ${state.turn})`);
+  } catch (e) {
+    failures++;
+    console.error(`INVARIANT FAILURE in game ${g}:`, e instanceof Error ? e.message : e);
+    if (failures >= 3) break;
+  }
 }
 
 const ms = performance.now() - t0;
-console.log(`sim ok: ${games} games, ${eventsTotal} events, ${ms.toFixed(0)} ms`);
+console.log(`sim: ${won}/${games} games reached a winner, ${failures} invariant failures, ${eventsTotal} events, ${ms.toFixed(0)} ms`);
+console.log(`  coverage: ${['rolled', 'settlementBuilt', 'cityBuilt', 'devBought', 'devPlayed', 'robberMoved', 'stolen', 'discarded', 'bankTraded', 'trade completed', 'trade countered', 'undo'].map((k) => `${k} ${stats[k] ?? 0}`).join(', ')}`);
+process.exit(won === games && failures === 0 ? 0 : 1);

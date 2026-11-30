@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { readSession, resultFor, type ResultPlayer, type ResultsSink } from './family.ts';
 import { Rooms } from './rooms.ts';
+import { finishSetup } from './test-helpers.ts';
 import { SqliteStore } from './store-sqlite.ts';
 import type { GameState } from '../engine/index.ts';
 import type { SeatRow } from './store.ts';
@@ -84,16 +85,18 @@ describe('results', () => {
     const sink = new FakeSink();
     const rooms = new Rooms(new SqliteStore(':memory:'), sink);
     const host = await rooms.create('Game night', '', {}, { id: 1, name: 'Sam' });
-    await rooms.join(host.code, 'Guest');
+    const guest = await rooms.join(host.code, 'Guest');
     await rooms.start(host.code, host.token, 5);
+    await finishSetup(rooms, host.code, [host.token, guest.token]);
     await rooms.command(host.code, host.token, { type: 'roll' });
     assert.deepEqual(sink.calls, []);
     await rooms.undo(host.code, host.token, 1);
     assert.deepEqual(sink.calls, [`withdraw hexhaven-${host.code}`]);
 
     const guests = await rooms.create('Guests', 'Ann');
-    await rooms.join(guests.code, 'Ben');
+    const ben = await rooms.join(guests.code, 'Ben');
     await rooms.start(guests.code, guests.token, 5);
+    await finishSetup(rooms, guests.code, [guests.token, ben.token]);
     await rooms.command(guests.code, guests.token, { type: 'roll' });
     await rooms.undo(guests.code, guests.token, 1);
     assert.equal(sink.calls.length, 1);

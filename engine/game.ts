@@ -4,23 +4,46 @@
 //   apply(state, event)           -> state    (pure fold; never random)
 //   replay(events)                -> state
 //
-// Random outcomes are generated in decide() and stored in the event, so a saved
-// or exported log replays identically forever.
+// Random outcomes (dice, dev-card draws, stolen cards) are generated in decide()
+// and stored in the event, so a saved or exported log replays identically forever.
 
 import { generateBaseBoard } from './board.ts';
 import { makeRng, randInt, randomSeed, type Rng } from './rng.ts';
 import {
+  canAfford,
+  devPlayable,
+  handTotal,
+  legalCitySpots,
+  legalRoadSpots,
+  legalSettlementSpots,
+  longestRoadLength,
+  pieceCount,
+  robberVictims,
+  setupSeat,
+  tradeRatio,
+  victoryPoints,
+} from './rules.ts';
+import {
+  COSTS,
   DEFAULT_RULES,
+  DEV_CARDS,
+  DEV_DECK,
+  PIECE_LIMITS,
   RESOURCES,
   TERRAIN_RESOURCE,
   type Actor,
   type AdminCommand,
   type Command,
   type DecideResult,
+  type DevCard,
+  type DevHand,
   type GameEvent,
   type GameState,
   type Hand,
   type HouseRules,
+  type Pending,
+  type Resource,
+  type TradeOffer,
 } from './types.ts';
 
 export const SEAT_COLORS = ['#d64545', '#3b6fd6', '#e8902e', '#f2f2f2', '#3f9c52', '#8a5a2b'];
@@ -30,8 +53,8 @@ export function emptyHand(): Hand {
   return Object.fromEntries(RESOURCES.map((r) => [r, 0]));
 }
 
-export function handTotal(hand: Hand): number {
-  return Object.values(hand).reduce((a, b) => a + b, 0);
+export function emptyDev(): DevHand {
+  return Object.fromEntries(DEV_CARDS.map((c) => [c, 0])) as DevHand;
 }
 
 export interface NewGameOptions {
@@ -63,28 +86,264 @@ export function decide(
   command: Command | AdminCommand,
   rng: Rng = makeRng(randomSeed()),
 ): DecideResult {
-  const fail = (error: string): DecideResult => ({ ok: false, error });
-
+  let res: DecideResult;
   if (command.type.startsWith('admin.')) {
-    if (actor.kind !== 'admin') return fail('Only the room admin can do that');
-    return decideAdmin(state, command as AdminCommand);
+    res = actor.kind === 'admin' ? decideAdmin(state, command as AdminCommand) : { ok: false, error: 'Only the room admin can do that' };
+  } else {
+    res = decideSeat(state, actor.seat, command as Command, rng);
   }
-  if (state.phase === 'over') return fail('The game is over');
-  if (actor.seat !== state.current) return fail('Not your turn');
+  return res.ok ? finalize(state, res.events) : res;
+}
 
-  switch (command.type) {
+/** Add the follow-on events any command can trigger: auto-ended Road Building, and the win. */
+function finalize(state: GameState, events: GameEvent[]): DecideResult {
+  let s = events.reduce<GameState>((st, e) => apply(st, e), state);
+  const out = events.slice();
+  const top = s.pending[0];
+  if (top?.kind === 'roadBuilding' && legalRoadSpots(s, top.seat).length === 0) {
+    const e: GameEvent = { type: 'promptCleared', seat: top.seat, kind: 'roadBuilding' };
+    out.push(e);
+    s = apply(s, e);
+  }
+  if (s.phase === 'main' && victoryPoints(s, s.current, { includeHidden: true }) >= s.rules.victoryPoints) {
+    out.push({ type: 'won', seat: s.current });
+  }
+  return { ok: true, events: out };
+}
+
+const OFF_TURN = new Set(['discard', 'offerTrade', 'respondTrade', 'confirmTrade', 'cancelTrade']);
+const isResource = (r: unknown) => (RESOURCES as readonly unknown[]).includes(r);
+
+function cleanHand(h: Hand | undefined): Hand | null {
+  if (!h || typeof h !== 'object') return null;
+  const out: Hand = {};
+  for (const [k, n] of Object.entries(h)) {
+    if (!isResource(k) || !Number.isInteger(n) || n < 0) return null;
+    if (n > 0) out[k] = n;
+  }
+  return out;
+}
+
+/** Random key of `weights`, weighted by its counts. */
+function pick<T>(rng: Rng, weights: Record<string, number>): T {
+  const total = Object.values(weights).reduce((a, b) => a + b, 0);
+  let i = Math.floor(rng() * total);
+  for (const [k, n] of Object.entries(weights)) {
+    if (i < n) return k as T;
+    i -= n;
+  }
+  throw new Error('empty draw');
+}
+
+function decideSeat(state: GameState, me: number, cmd: Command, rng: Rng): DecideResult {
+  const fail = (error: string): DecideResult => ({ ok: false, error });
+  const ok = (...events: GameEvent[]): DecideResult => ({ ok: true, events });
+  if (state.phase === 'over') return fail('The game is over');
+  const p = state.players[me];
+  if (!p) return fail('No such seat');
+  if (!OFF_TURN.has(cmd.type) && me !== state.current) return fail('Not your turn');
+  const n = state.players.length;
+
+  // ---- setup ----
+  if (state.phase === 'setup') {
+    const setup = state.setup!;
+    if (cmd.type === 'placeSettlement') {
+      if (setup.vertex) return fail('Place your road next');
+      if (!legalSettlementSpots(state, me).includes(cmd.vertex)) return fail("You can't build a settlement there");
+      let gains: Hand | undefined;
+      if (setup.step >= n) {
+        gains = {};
+        for (const h of state.board.vertices[cmd.vertex].hexes) {
+          const res = TERRAIN_RESOURCE[state.board.hexes.find((x) => x.id === h)!.terrain];
+          if (res) gains[res] = Math.min((gains[res] ?? 0) + 1, state.bank[res]);
+        }
+      }
+      return ok({ type: 'settlementBuilt', seat: me, vertex: cmd.vertex, free: true, ...(gains ? { gains } : {}) });
+    }
+    if (cmd.type === 'placeRoad') {
+      if (!setup.vertex) return fail('Place a settlement first');
+      if (!legalRoadSpots(state, me).includes(cmd.edge)) return fail('The road must touch your new settlement');
+      return ok({ type: 'roadBuilt', seat: me, edge: cmd.edge, free: true });
+    }
+    return fail('Finish setup first');
+  }
+
+  const busy = state.pending.length > 0;
+  /** Normal actions need a roll and no open prompt. */
+  const needFree = (): string | null => (!state.hasRolled ? 'Roll first' : busy ? 'Finish the current prompt first' : null);
+  const mine = <K extends Pending['kind']>(kind: K) =>
+    state.pending.find((x) => x.kind === kind && x.seat === me) as Extract<Pending, { kind: K }> | undefined;
+
+  switch (cmd.type) {
     case 'roll': {
       if (state.hasRolled) return fail('Already rolled this turn');
+      if (busy) return fail('Finish the current prompt first');
       const white: [number, number] = state.forcedDice ?? [randInt(rng, 1, 6), randInt(rng, 1, 6)];
       const total = white[0] + white[1];
-      return { ok: true, events: [{ type: 'rolled', seat: actor.seat, dice: { white, total }, gains: production(state, total) }] };
+      return ok({ type: 'rolled', seat: me, dice: { white, total }, gains: production(state, total) });
     }
     case 'endTurn': {
-      if (!state.hasRolled) return fail('Roll first');
-      return { ok: true, events: [{ type: 'turnEnded', seat: actor.seat, next: (state.current + 1) % state.players.length }] };
+      const bad = needFree();
+      if (bad) return fail(bad);
+      return ok({ type: 'turnEnded', seat: me, next: (state.current + 1) % n });
+    }
+
+    // ---- robber ----
+    case 'discard': {
+      const pr = mine('discard');
+      if (!pr) return fail('Nothing to discard');
+      const cards = cleanHand(cmd.cards);
+      if (!cards || handTotal(cards) !== pr.count) return fail(`Discard exactly ${pr.count} cards`);
+      if (!canAfford(p.hand, cards)) return fail("You don't have those cards");
+      return ok({ type: 'discarded', seat: me, cards });
+    }
+    case 'moveRobber': {
+      if (!mine('moveRobber')) return fail('You cannot move the robber now');
+      if (state.pending.some((x) => x.kind === 'discard')) return fail('Waiting for discards');
+      if (!state.board.hexes.some((h) => h.id === cmd.hex)) return fail('No such hex');
+      if (cmd.hex === state.board.robber) return fail('The robber must move to a different hex');
+      return ok({ type: 'robberMoved', seat: me, hex: cmd.hex, victims: robberVictims(state, cmd.hex, me) });
+    }
+    case 'steal': {
+      const pr = mine('steal');
+      if (!pr) return fail('Nobody to steal from');
+      if (!pr.victims.includes(cmd.victim)) return fail("You can't steal from that player");
+      return ok({ type: 'stolen', seat: me, victim: cmd.victim, card: pick<Resource>(rng, state.players[cmd.victim].hand) });
+    }
+
+    // ---- building ----
+    case 'placeRoad': {
+      const free = mine('roadBuilding') !== undefined;
+      if (!free) {
+        const bad = needFree();
+        if (bad) return fail(bad);
+        if (!canAfford(p.hand, COSTS.road)) return fail("You can't afford a road");
+      }
+      if (pieceCount(state, me).road >= PIECE_LIMITS.road) return fail('No roads left');
+      if (!legalRoadSpots(state, me).includes(cmd.edge)) return fail("You can't build a road there");
+      return ok({ type: 'roadBuilt', seat: me, edge: cmd.edge, free });
+    }
+    case 'placeSettlement': {
+      const bad = needFree();
+      if (bad) return fail(bad);
+      if (!canAfford(p.hand, COSTS.settlement)) return fail("You can't afford a settlement");
+      if (pieceCount(state, me).settlement >= PIECE_LIMITS.settlement) return fail('No settlements left');
+      if (!legalSettlementSpots(state, me).includes(cmd.vertex)) return fail("You can't build a settlement there");
+      return ok({ type: 'settlementBuilt', seat: me, vertex: cmd.vertex, free: false });
+    }
+    case 'placeCity': {
+      const bad = needFree();
+      if (bad) return fail(bad);
+      if (!canAfford(p.hand, COSTS.city)) return fail("You can't afford a city");
+      if (pieceCount(state, me).city >= PIECE_LIMITS.city) return fail('No cities left');
+      if (!legalCitySpots(state, me).includes(cmd.vertex)) return fail('Cities replace your own settlements');
+      return ok({ type: 'cityBuilt', seat: me, vertex: cmd.vertex });
+    }
+    case 'buyDevCard': {
+      const bad = needFree();
+      if (bad) return fail(bad);
+      if (!canAfford(p.hand, COSTS.devCard)) return fail("You can't afford a development card");
+      if (DEV_CARDS.every((c) => state.devDeck[c] === 0)) return fail('The development deck is empty');
+      return ok({ type: 'devBought', seat: me, card: pick<DevCard>(rng, state.devDeck) });
+    }
+
+    // ---- development cards ----
+    case 'playKnight':
+    case 'playRoadBuilding':
+    case 'playYearOfPlenty':
+    case 'playMonopoly': {
+      const card: DevCard =
+        cmd.type === 'playKnight' ? 'knight'
+        : cmd.type === 'playRoadBuilding' ? 'roadBuilding'
+        : cmd.type === 'playYearOfPlenty' ? 'yearOfPlenty'
+        : 'monopoly';
+      if (busy) return fail('Finish the current prompt first');
+      if (card !== 'knight' && !state.hasRolled) return fail('Roll first');
+      if (state.devPlayedThisTurn) return fail('Only one development card per turn');
+      if (devPlayable(state, me, card) < 1) {
+        return fail(p.dev[card] > 0 ? "You can't play a card you bought this turn" : "You don't have that card");
+      }
+      if (cmd.type === 'playRoadBuilding' && pieceCount(state, me).road >= PIECE_LIMITS.road) return fail('No roads left');
+      if (cmd.type === 'playYearOfPlenty') {
+        const choose = Math.min(2, handTotal(state.bank));
+        if (choose === 0) return fail('The bank is empty');
+        const picks = cmd.resources ?? [];
+        if (picks.length !== choose || !picks.every(isResource)) return fail(`Choose ${choose} resource(s)`);
+        const want: Hand = {};
+        for (const r of picks) want[r] = (want[r] ?? 0) + 1;
+        if (Object.entries(want).some(([r, k]) => k > state.bank[r])) return fail("The bank doesn't have that");
+        return ok({ type: 'devPlayed', seat: me, card, resources: picks });
+      }
+      if (cmd.type === 'playMonopoly') {
+        if (!isResource(cmd.resource)) return fail('Unknown resource');
+        const taken: Record<number, number> = {};
+        for (const o of state.players) if (o.seat !== me && o.hand[cmd.resource] > 0) taken[o.seat] = o.hand[cmd.resource];
+        return ok({ type: 'devPlayed', seat: me, card, resource: cmd.resource, taken });
+      }
+      return ok({ type: 'devPlayed', seat: me, card });
+    }
+
+    // ---- bank trade ----
+    case 'bankTrade': {
+      const bad = needFree();
+      if (bad) return fail(bad);
+      if (!isResource(cmd.give) || !isResource(cmd.get) || cmd.give === cmd.get) return fail('Pick two different resources');
+      const ratio = tradeRatio(state, me, cmd.give);
+      if (p.hand[cmd.give] < ratio) return fail(`You need ${ratio} ${cmd.give} for that`);
+      if (state.bank[cmd.get] < 1) return fail(`The bank is out of ${cmd.get}`);
+      return ok({ type: 'bankTraded', seat: me, give: cmd.give, get: cmd.get, ratio });
+    }
+
+    // ---- player trades ----
+    case 'offerTrade': {
+      const bad = needFree();
+      if (bad) return fail(bad);
+      const give = cleanHand(cmd.give);
+      const want = cleanHand(cmd.want);
+      if (!give || !want || handTotal(give) === 0 || handTotal(want) === 0) return fail('A trade needs something on both sides');
+      if (Object.keys(give).some((r) => want[r])) return fail("Don't trade a resource for itself");
+      if (!canAfford(p.hand, give)) return fail("You don't have those cards");
+      let to: number[];
+      if (cmd.counterOf !== undefined) {
+        const orig = state.offers.find((o) => o.id === cmd.counterOf);
+        if (!orig || !orig.to.includes(me)) return fail('No such offer to counter');
+        to = [orig.from];
+      } else {
+        to = cmd.to ?? state.players.filter((o) => o.seat !== me).map((o) => o.seat);
+        if (!to.length || new Set(to).size !== to.length || to.some((t) => t === me || !state.players[t])) return fail('Bad trade partners');
+        if (me !== state.current && !state.rules.tradeBetweenNonCurrent && !(to.length === 1 && to[0] === state.current)) {
+          return fail('Only the current player can trade with others');
+        }
+      }
+      const offer: TradeOffer = { id: state.nextOffer, from: me, to, give, want, responses: {} };
+      return ok({ type: 'tradeOffered', offer, ...(cmd.counterOf !== undefined ? { counterOf: cmd.counterOf } : {}) });
+    }
+    case 'respondTrade': {
+      const bad = needFree();
+      if (bad) return fail(bad);
+      const offer = state.offers.find((o) => o.id === cmd.offerId);
+      if (!offer || !offer.to.includes(me)) return fail('No such offer');
+      if (cmd.response !== 'accept' && cmd.response !== 'decline') return fail('Accept or decline');
+      if (cmd.response === 'accept' && !canAfford(p.hand, offer.want)) return fail("You can't afford that trade");
+      return ok({ type: 'tradeResponded', offerId: offer.id, seat: me, response: cmd.response });
+    }
+    case 'confirmTrade': {
+      const bad = needFree();
+      if (bad) return fail(bad);
+      const offer = state.offers.find((o) => o.id === cmd.offerId);
+      if (!offer || offer.from !== me) return fail('No such offer of yours');
+      if (offer.responses[cmd.with] !== 'accept') return fail("That player hasn't accepted");
+      if (!canAfford(p.hand, offer.give)) return fail('You no longer have those cards');
+      if (!canAfford(state.players[cmd.with].hand, offer.want)) return fail('They can no longer afford that');
+      return ok({ type: 'tradeCompleted', offerId: offer.id, from: me, with: cmd.with, give: offer.give, want: offer.want });
+    }
+    case 'cancelTrade': {
+      const offer = state.offers.find((o) => o.id === cmd.offerId);
+      if (!offer || offer.from !== me) return fail('No such offer of yours');
+      return ok({ type: 'tradeCancelled', offerId: offer.id });
     }
     default:
-      return fail(`Unknown command ${(command as { type: string }).type}`);
+      return fail(`Unknown command ${(cmd as { type: string }).type}`);
   }
 }
 
@@ -105,7 +364,10 @@ function decideAdmin(state: GameState, command: AdminCommand): DecideResult {
       return { ok: true, events: [{ type: 'admin.rulesSet', rules: command.rules }] };
     case 'admin.setCurrent':
       if (!state.players[command.seat]) return { ok: false, error: 'No such seat' };
+      if (state.phase === 'setup') return { ok: false, error: "Can't change turns during setup" };
       return { ok: true, events: [{ type: 'admin.currentSet', seat: command.seat }] };
+    case 'admin.clearPending':
+      return { ok: true, events: [{ type: 'admin.pendingCleared' }] };
   }
 }
 
@@ -141,54 +403,219 @@ export function production(state: GameState, total: number): Record<number, Hand
 
 // ---- apply ------------------------------------------------------------------
 
+/** Move `hand` from one pile of cards to another. */
+function move(from: Hand, to: Hand, hand: Hand): void {
+  for (const [r, n] of Object.entries(hand)) {
+    from[r] -= n;
+    to[r] += n;
+  }
+}
+
+/** Longest Road: ≥5, holder keeps it on a tie, a tie among others leaves it unheld. */
+function refreshLongestRoad(s: GameState): void {
+  const lens = s.players.map((p) => longestRoadLength(s, p.seat));
+  const max = Math.max(...lens);
+  const holder = s.longestRoad;
+  if (holder !== null && max >= 5 && lens[holder] >= max) return;
+  const best = lens.flatMap((l, seat) => (l === max && max >= 5 ? [seat] : []));
+  s.longestRoad = best.length === 1 ? best[0] : null;
+}
+
+function dropPending(s: GameState, pred: (p: Pending) => boolean): void {
+  const i = s.pending.findIndex(pred);
+  if (i >= 0) s.pending.splice(i, 1);
+}
+
 export function apply(state: GameState | null, event: GameEvent): GameState {
   if (event.type === 'gameCreated') {
     return {
-      phase: 'main', // M1 adds the setup phase; M0 starts in main play.
+      phase: 'setup',
       rules: { ...event.rules },
       board: structuredClone(event.board),
-      players: event.players.map((p) => ({ ...p, hand: emptyHand() })),
+      players: event.players.map((p) => ({ ...p, hand: emptyHand(), dev: emptyDev(), devNew: emptyDev(), played: emptyDev() })),
       bank: Object.fromEntries(RESOURCES.map((r) => [r, BANK_PER_RESOURCE])),
+      devDeck: { ...DEV_DECK },
       current: 0,
-      turn: 1,
+      turn: 0,
       dice: null,
       hasRolled: false,
       forcedDice: null,
       buildings: {},
       roads: {},
       seq: 1,
+      setup: { step: 0, vertex: null },
+      pending: [],
+      devPlayedThisTurn: false,
+      longestRoad: null,
+      largestArmy: null,
+      offers: [],
+      nextOffer: 1,
+      winner: null,
     };
   }
   if (!state) throw new Error(`Event ${event.type} before gameCreated`);
   // Copy-on-write: the board's static geometry is shared between states; a
-  // reducer that changes the board (robber, M1) must replace `s.board` itself.
+  // reducer that changes the board must replace `s.board` itself.
   const s: GameState = {
     ...state,
     rules: { ...state.rules },
-    players: state.players.map((p) => ({ ...p, hand: { ...p.hand } })),
+    players: state.players.map((p) => ({ ...p, hand: { ...p.hand }, dev: { ...p.dev }, devNew: { ...p.devNew }, played: { ...p.played } })),
     bank: { ...state.bank },
+    devDeck: { ...state.devDeck },
     buildings: { ...state.buildings },
     roads: { ...state.roads },
+    pending: state.pending.map((x) => ({ ...x })),
+    offers: state.offers.map((o) => ({ ...o, responses: { ...o.responses } })),
+    setup: state.setup ? { ...state.setup } : null,
     seq: state.seq + 1,
   };
 
   switch (event.type) {
-    case 'rolled':
+    case 'rolled': {
       s.dice = event.dice;
       s.hasRolled = true;
       s.forcedDice = null;
-      for (const [seat, gains] of Object.entries(event.gains)) {
-        for (const [res, n] of Object.entries(gains)) {
-          s.players[+seat].hand[res] += n;
-          s.bank[res] -= n;
+      for (const [seat, gains] of Object.entries(event.gains)) move(s.bank, s.players[+seat].hand, gains);
+      if (event.dice.total === 7) {
+        for (const p of s.players) {
+          const total = handTotal(p.hand);
+          if (total > s.rules.discardLimit) s.pending.push({ kind: 'discard', seat: p.seat, count: Math.floor(total / 2) });
         }
+        s.pending.push({ kind: 'moveRobber', seat: event.seat });
       }
       break;
+    }
     case 'turnEnded':
       s.current = event.next;
       s.turn++;
       s.hasRolled = false;
       s.dice = null;
+      s.devPlayedThisTurn = false;
+      s.offers = [];
+      for (const p of s.players) p.devNew = emptyDev();
+      break;
+    case 'settlementBuilt': {
+      const p = s.players[event.seat];
+      s.buildings[event.vertex] = { kind: 'settlement', owner: event.seat };
+      if (!event.free) move(p.hand, s.bank, COSTS.settlement);
+      if (event.gains) move(s.bank, p.hand, event.gains);
+      if (s.setup) s.setup.vertex = event.vertex;
+      refreshLongestRoad(s); // a settlement can cut an opponent's road
+      break;
+    }
+    case 'roadBuilt': {
+      s.roads[event.edge] = event.seat;
+      if (!event.free) move(s.players[event.seat].hand, s.bank, COSTS.road);
+      if (s.setup) {
+        const n = s.players.length;
+        s.setup.step++;
+        s.setup.vertex = null;
+        if (s.setup.step >= 2 * n) {
+          s.setup = null;
+          s.phase = 'main';
+          s.current = 0;
+          s.turn = 1;
+        } else {
+          s.current = setupSeat(n, s.setup.step);
+        }
+      } else if (event.free) {
+        const pr = s.pending.find((x) => x.kind === 'roadBuilding' && x.seat === event.seat);
+        if (pr && pr.kind === 'roadBuilding' && --pr.left <= 0) dropPending(s, (x) => x === pr);
+      }
+      refreshLongestRoad(s);
+      break;
+    }
+    case 'cityBuilt':
+      s.buildings[event.vertex] = { kind: 'city', owner: event.seat };
+      move(s.players[event.seat].hand, s.bank, COSTS.city);
+      break;
+    case 'devBought': {
+      const p = s.players[event.seat];
+      move(p.hand, s.bank, COSTS.devCard);
+      s.devDeck[event.card]--;
+      p.dev[event.card]++;
+      p.devNew[event.card]++;
+      break;
+    }
+    case 'devPlayed': {
+      const p = s.players[event.seat];
+      p.dev[event.card]--;
+      p.played[event.card]++;
+      s.devPlayedThisTurn = true;
+      if (event.card === 'knight') {
+        s.pending.push({ kind: 'moveRobber', seat: event.seat });
+        const la = s.largestArmy;
+        if (p.played.knight >= 3 && la !== event.seat && (la === null || p.played.knight > s.players[la].played.knight)) {
+          s.largestArmy = event.seat;
+        }
+      } else if (event.card === 'roadBuilding') {
+        const left = Math.min(2, PIECE_LIMITS.road - pieceCount(s, event.seat).road);
+        if (left > 0) s.pending.push({ kind: 'roadBuilding', seat: event.seat, left });
+      } else if (event.card === 'yearOfPlenty') {
+        for (const r of event.resources ?? []) {
+          p.hand[r]++;
+          s.bank[r]--;
+        }
+      } else if (event.card === 'monopoly') {
+        for (const [seat, k] of Object.entries(event.taken ?? {})) {
+          s.players[+seat].hand[event.resource!] -= k;
+          p.hand[event.resource!] += k;
+        }
+      }
+      break;
+    }
+    case 'discarded':
+      move(s.players[event.seat].hand, s.bank, event.cards);
+      dropPending(s, (x) => x.kind === 'discard' && x.seat === event.seat);
+      break;
+    case 'robberMoved':
+      s.board = { ...s.board, robber: event.hex };
+      dropPending(s, (x) => x.kind === 'moveRobber' && x.seat === event.seat);
+      if (event.victims.length) s.pending.push({ kind: 'steal', seat: event.seat, victims: event.victims });
+      break;
+    case 'stolen':
+      s.players[event.victim].hand[event.card]--;
+      s.players[event.seat].hand[event.card]++;
+      dropPending(s, (x) => x.kind === 'steal' && x.seat === event.seat);
+      break;
+    case 'promptCleared':
+      dropPending(s, (x) => x.kind === event.kind && x.seat === event.seat);
+      break;
+    case 'bankTraded': {
+      const p = s.players[event.seat];
+      p.hand[event.give] -= event.ratio;
+      s.bank[event.give] += event.ratio;
+      p.hand[event.get]++;
+      s.bank[event.get]--;
+      break;
+    }
+    case 'tradeOffered': {
+      const o = event.offer;
+      s.offers = s.offers.filter((x) => x.from !== o.from); // a new offer replaces your old one
+      if (event.counterOf !== undefined) {
+        const orig = s.offers.find((x) => x.id === event.counterOf);
+        if (orig) orig.responses[o.from] = 'decline';
+      }
+      s.offers.push({ ...o, responses: { ...o.responses } });
+      s.nextOffer = Math.max(s.nextOffer, o.id + 1);
+      break;
+    }
+    case 'tradeResponded': {
+      const o = s.offers.find((x) => x.id === event.offerId);
+      if (o) o.responses[event.seat] = event.response;
+      break;
+    }
+    case 'tradeCancelled':
+      s.offers = s.offers.filter((x) => x.id !== event.offerId);
+      break;
+    case 'tradeCompleted':
+      move(s.players[event.from].hand, s.players[event.with].hand, event.give);
+      move(s.players[event.with].hand, s.players[event.from].hand, event.want);
+      s.offers = s.offers.filter((x) => x.from !== event.from);
+      break;
+    case 'won':
+      s.phase = 'over';
+      s.winner = event.seat;
       break;
     case 'admin.diceForced':
       s.forcedDice = event.dice;
@@ -208,6 +635,11 @@ export function apply(state: GameState | null, event: GameEvent): GameState {
       s.current = event.seat;
       s.hasRolled = false;
       s.dice = null;
+      s.devPlayedThisTurn = false;
+      s.offers = [];
+      break;
+    case 'admin.pendingCleared':
+      s.pending = [];
       break;
   }
   return s;
@@ -219,6 +651,95 @@ export function replay(events: GameEvent[]): GameState | null {
   return state;
 }
 
+// ---- legal commands (bots, UI hints) ----------------------------------------
+
+/** A few ways to shed `count` cards: most-plentiful first, least first, fixed order. */
+function discardOptions(hand: Hand, count: number): Hand[] {
+  const take = (order: string[]) => {
+    const left = { ...hand };
+    const cards: Hand = {};
+    for (let need = count; need > 0; ) {
+      for (const r of order) {
+        if (need > 0 && left[r] > 0) {
+          left[r]--;
+          cards[r] = (cards[r] ?? 0) + 1;
+          need--;
+        }
+      }
+    }
+    return cards;
+  };
+  const byCount = [...RESOURCES].sort((a, b) => hand[b] - hand[a]);
+  const out: Hand[] = [];
+  for (const order of [byCount, [...byCount].reverse(), [...RESOURCES]]) {
+    const c = take(order);
+    if (!out.some((o) => JSON.stringify(o) === JSON.stringify(c))) out.push(c);
+  }
+  return out;
+}
+
+/**
+ * Non-trade commands `seat` could legally issue right now, plus every bank trade
+ * and a few representative discards. Player trades are free-form and not listed.
+ * Every entry passes decide() (the sim asserts this).
+ */
+export function legalCommands(state: GameState, seat: number): Command[] {
+  if (state.phase === 'over') return [];
+  const p = state.players[seat];
+  const out: Command[] = [];
+  const dsc = state.pending.find((x) => x.kind === 'discard' && x.seat === seat);
+  if (dsc?.kind === 'discard') for (const cards of discardOptions(p.hand, dsc.count)) out.push({ type: 'discard', cards });
+  if (seat !== state.current) return out;
+
+  if (state.phase === 'setup') {
+    if (state.setup!.vertex) for (const edge of legalRoadSpots(state, seat)) out.push({ type: 'placeRoad', edge });
+    else for (const vertex of legalSettlementSpots(state, seat)) out.push({ type: 'placeSettlement', vertex });
+    return out;
+  }
+
+  if (state.pending.some((x) => x.kind === 'discard')) return out;
+  const top = state.pending.find((x) => x.seat === seat);
+  if (top?.kind === 'moveRobber') {
+    for (const h of state.board.hexes) if (h.id !== state.board.robber) out.push({ type: 'moveRobber', hex: h.id });
+    return out;
+  }
+  if (top?.kind === 'steal') {
+    for (const victim of top.victims) out.push({ type: 'steal', victim });
+    return out;
+  }
+  if (top?.kind === 'roadBuilding') {
+    for (const edge of legalRoadSpots(state, seat)) out.push({ type: 'placeRoad', edge });
+    return out;
+  }
+  if (state.pending.length) return out;
+
+  const dev = (c: DevCard) => devPlayable(state, seat, c) > 0 && !state.devPlayedThisTurn;
+  if (!state.hasRolled) {
+    out.push({ type: 'roll' });
+    if (dev('knight')) out.push({ type: 'playKnight' });
+    return out;
+  }
+  const afford = (k: keyof typeof COSTS) => canAfford(p.hand, COSTS[k]);
+  if (afford('road')) for (const edge of legalRoadSpots(state, seat)) out.push({ type: 'placeRoad', edge });
+  if (afford('settlement')) for (const vertex of legalSettlementSpots(state, seat)) out.push({ type: 'placeSettlement', vertex });
+  if (afford('city')) for (const vertex of legalCitySpots(state, seat)) out.push({ type: 'placeCity', vertex });
+  if (afford('devCard') && DEV_CARDS.some((c) => state.devDeck[c] > 0)) out.push({ type: 'buyDevCard' });
+  if (dev('knight')) out.push({ type: 'playKnight' });
+  if (dev('roadBuilding') && pieceCount(state, seat).road < PIECE_LIMITS.road) out.push({ type: 'playRoadBuilding' });
+  if (dev('yearOfPlenty') && handTotal(state.bank) > 0) {
+    const avail = RESOURCES.filter((r) => state.bank[r] > 0);
+    if (handTotal(state.bank) === 1) for (const a of avail) out.push({ type: 'playYearOfPlenty', resources: [a] });
+    else for (const a of avail) for (const b of avail) if (a <= b && (a !== b || state.bank[a] >= 2)) out.push({ type: 'playYearOfPlenty', resources: [a, b] });
+  }
+  if (dev('monopoly')) for (const resource of RESOURCES) out.push({ type: 'playMonopoly', resource });
+  for (const give of RESOURCES) {
+    if (p.hand[give] < tradeRatio(state, seat, give)) continue;
+    for (const get of RESOURCES) if (get !== give && state.bank[get] > 0) out.push({ type: 'bankTrade', give, get });
+  }
+  out.push({ type: 'endTurn' });
+  return out;
+}
+
 // ---- describe (log lines) ---------------------------------------------------
 
 function handText(hand: Hand): string {
@@ -227,6 +748,14 @@ function handText(hand: Hand): string {
     .map(([r, n]) => `${n} ${r}`)
     .join(', ');
 }
+
+const CARD_NAMES: Record<DevCard, string> = {
+  knight: 'a Knight',
+  vp: 'a Victory Point card',
+  roadBuilding: 'Road Building',
+  yearOfPlenty: 'Year of Plenty',
+  monopoly: 'Monopoly',
+};
 
 /** One plain-English log line. `before` is the state the event was applied to. */
 export function describe(event: GameEvent, before: GameState | null): string {
@@ -244,6 +773,41 @@ export function describe(event: GameEvent, before: GameState | null): string {
     }
     case 'turnEnded':
       return `${name(event.seat)} ended their turn`;
+    case 'settlementBuilt':
+      return `${name(event.seat)} built a settlement${event.gains && handText(event.gains) ? ` and received ${handText(event.gains)}` : ''}`;
+    case 'roadBuilt':
+      return `${name(event.seat)} built a road`;
+    case 'cityBuilt':
+      return `${name(event.seat)} built a city`;
+    case 'devBought':
+      return `${name(event.seat)} bought a development card`;
+    case 'devPlayed': {
+      const extra =
+        event.card === 'yearOfPlenty' ? ` and took ${(event.resources ?? []).join(' + ')}`
+        : event.card === 'monopoly' ? ` on ${event.resource} and took ${Object.values(event.taken ?? {}).reduce((a, b) => a + b, 0)}`
+        : '';
+      return `${name(event.seat)} played ${CARD_NAMES[event.card]}${extra}`;
+    }
+    case 'discarded':
+      return `${name(event.seat)} discarded ${handText(event.cards)}`;
+    case 'robberMoved':
+      return `${name(event.seat)} moved the robber`;
+    case 'stolen':
+      return `${name(event.seat)} stole a card from ${name(event.victim)}`;
+    case 'promptCleared':
+      return `${name(event.seat)} has no more roads to place`;
+    case 'bankTraded':
+      return `${name(event.seat)} traded ${event.ratio} ${event.give} for 1 ${event.get} with the bank`;
+    case 'tradeOffered':
+      return `${name(event.offer.from)} offered ${handText(event.offer.give)} for ${handText(event.offer.want)}${event.counterOf !== undefined ? ' (counter)' : ''}`;
+    case 'tradeResponded':
+      return `${name(event.seat)} ${event.response === 'accept' ? 'accepted' : 'declined'} a trade`;
+    case 'tradeCancelled':
+      return 'A trade offer was withdrawn';
+    case 'tradeCompleted':
+      return `${name(event.from)} traded ${handText(event.give)} to ${name(event.with)} for ${handText(event.want)}`;
+    case 'won':
+      return `${name(event.seat)} won the game!`;
     case 'admin.diceForced':
       return event.dice ? `Admin set the next roll to ${event.dice[0] + event.dice[1]}` : 'Admin cleared the forced roll';
     case 'admin.handSet':
@@ -252,5 +816,7 @@ export function describe(event: GameEvent, before: GameState | null): string {
       return `Admin changed house rules: ${Object.entries(event.rules).map(([k, v]) => `${k}=${v}`).join(', ')}`;
     case 'admin.currentSet':
       return `Admin made it ${name(event.seat)}'s turn`;
+    case 'admin.pendingCleared':
+      return 'Admin cleared the waiting prompts';
   }
 }

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { parseArgs } from 'node:util';
 import assert from 'node:assert/strict';
+import { legalCommands } from '../engine/index.ts';
 
 const { values } = parseArgs({ options: { url: { type: 'string' } } });
 
@@ -97,13 +98,22 @@ try {
 
   const host = await call('POST', '/api/rooms', { name: 'Smoke test', playerName: 'Host' });
   const p2 = await call('POST', `/api/rooms/${host.code}/join`, { playerName: 'Two' });
-  await call('POST', `/api/rooms/${host.code}/join`, { playerName: 'Three' });
+  const p3 = await call('POST', `/api/rooms/${host.code}/join`, { playerName: 'Three' });
 
   const stream = watch(host.code);
   await stream.waitFor((m) => m.kind === 'hello');
 
   await call('POST', `/api/rooms/${host.code}/start`, { seed: 1 }, host.token);
   await stream.waitFor((m) => m.kind === 'room' && m.room.started);
+
+  // Setup phase: everyone takes the first legal placement until the main game starts.
+  const tokens = [host.token, p2.token, p3.token];
+  for (;;) {
+    const { room } = await call('GET', `/api/rooms/${host.code}`);
+    if (room.state.phase !== 'setup') break;
+    const seat = room.state.current;
+    await call('POST', `/api/rooms/${host.code}/command`, { command: legalCommands(room.state, seat)[0] }, tokens[seat]);
+  }
 
   await assert.rejects(call('POST', `/api/rooms/${host.code}/command`, { command: { type: 'roll' } }, p2.token), /Not your turn/);
   await call('POST', `/api/rooms/${host.code}/command`, { command: { type: 'admin.forceDice', dice: [4, 4] } }, host.token);
@@ -113,7 +123,7 @@ try {
   await call('POST', `/api/rooms/${host.code}/chat`, { text: 'hello table' }, p2.token);
   await stream.waitFor((m) => m.kind === 'chat' && m.chat.text === 'hello table');
 
-  await call('POST', `/api/rooms/${host.code}/undo`, { count: 1 }, host.token);
+  await call('POST', `/api/rooms/${host.code}/undo`, { count: 1 }, host.token); // undoes the roll
   const after = await call('GET', `/api/rooms/${host.code}`, undefined, host.token);
   assert.equal(after.room.state.hasRolled, false);
   assert.equal(after.me.admin, true);

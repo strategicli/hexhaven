@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { SqliteStore } from './store-sqlite.ts';
 import { Rooms } from './rooms.ts';
 import type { Store } from './store.ts';
+import { finishSetup } from './test-helpers.ts';
 
 const backends: [string, () => Promise<Store>][] = [['sqlite', async () => new SqliteStore(':memory:')]];
 if (process.env.HEXHAVEN_TEST_PG_URL) {
@@ -36,8 +37,10 @@ for (const [backend, makeStore] of backends) {
     });
 
     test('commands respect turns and admin rights', async () => {
-      const { rooms, code, host, p2 } = await setup();
+      const { rooms, code, host, p2, p3 } = await setup();
       await rooms.start(code, host.token, 5);
+      await assert.rejects(rooms.command(code, host.token, { type: 'roll' }), /Finish setup/);
+      await finishSetup(rooms, code, [host.token, p2.token, p3.token]);
       await assert.rejects(rooms.command(code, p2.token, { type: 'roll' }), /Not your turn/);
       await assert.rejects(rooms.command(code, p2.token, { type: 'admin.forceDice', dice: [6, 6] }), /Admin only/);
       await rooms.command(code, host.token, { type: 'admin.forceDice', dice: [6, 6] });
@@ -46,26 +49,32 @@ for (const [backend, makeStore] of backends) {
     });
 
     test('undo reverts events, logs it, and a fresh instance sees the same state', async () => {
-      const { store, rooms, code, host } = await setup();
+      const { store, rooms, code, host, p2, p3 } = await setup();
       await rooms.start(code, host.token, 5);
+      await finishSetup(rooms, code, [host.token, p2.token, p3.token]);
+      await rooms.command(code, host.token, { type: 'admin.forceDice', dice: [1, 2] });
       await rooms.command(code, host.token, { type: 'roll' });
       await rooms.command(code, host.token, { type: 'endTurn' });
       assert.equal((await rooms.view(code)).state!.current, 1);
-      await rooms.undo(code, host.token, 2);
+      await rooms.undo(code, host.token, 3);
       const v = await rooms.view(code);
       assert.equal(v.state!.current, 0);
       assert.equal(v.state!.hasRolled, false);
-      assert.equal(v.log.filter((l) => l.reverted).length, 2);
+      assert.equal(v.log.filter((l) => l.reverted && /next roll|rolled|ended/.test(l.text)).length, 3);
       assert.match(v.log.at(-1)!.text, /^Admin undid: /);
       assert.deepEqual((await new Rooms(store).view(code)).state, v.state);
-      // Both moves are undone; gameCreated itself can never be undone.
+      // Undo everything: gameCreated itself can never be undone.
+      await rooms.undo(code, host.token, 1000);
+      assert.equal((await rooms.view(code)).state!.phase, 'setup');
       await assert.rejects(rooms.undo(code, host.token, 1), /Nothing to undo/);
     });
 
     test('two server instances stay consistent and concurrent writes both land', async () => {
-      const { store, rooms: a, code, host, p2 } = await setup();
+      const { store, rooms: a, code, host, p2, p3 } = await setup();
       const b = new Rooms(store); // a second serverless instance with its own cache
       await a.start(code, host.token, 7);
+      await finishSetup(a, code, [host.token, p2.token, p3.token]);
+      await a.command(code, host.token, { type: 'admin.forceDice', dice: [2, 3] }); // no robber
       await a.view(code); // warm a's cache
       await b.command(code, host.token, { type: 'roll' });
       await a.command(code, host.token, { type: 'endTurn' }); // a must notice b's roll
@@ -77,7 +86,7 @@ for (const [backend, makeStore] of backends) {
         b.command(code, host.token, { type: 'admin.forceDice', dice: [2, 2] }),
       ]);
       const v = await a.view(code);
-      assert.equal(v.log.filter((l) => l.text.startsWith('Admin set the next roll')).length, 2);
+      assert.equal(v.log.filter((l) => l.text.startsWith('Admin set the next roll')).length, 3);
       await b.command(code, p2.token, { type: 'roll' });
       assert.equal((await a.view(code)).state!.seq, v.state!.seq + 1);
     });
@@ -91,10 +100,13 @@ for (const [backend, makeStore] of backends) {
     });
 
     test('export then import reproduces the game; seats are re-claimed', async () => {
-      const { rooms, code, host, p2 } = await setup();
+      const { rooms, code, host, p2, p3 } = await setup();
       await rooms.start(code, host.token, 9);
+      await finishSetup(rooms, code, [host.token, p2.token, p3.token]);
+      await rooms.command(code, host.token, { type: 'admin.forceDice', dice: [1, 2] });
       await rooms.command(code, host.token, { type: 'roll' });
       await rooms.command(code, host.token, { type: 'endTurn' });
+      await rooms.command(code, host.token, { type: 'admin.forceDice', dice: [1, 2] });
       await rooms.command(code, p2.token, { type: 'roll' });
       await rooms.undo(code, host.token, 1);
       await rooms.postChat(code, p2.token, 'gg');
