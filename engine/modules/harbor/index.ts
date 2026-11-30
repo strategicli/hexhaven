@@ -1,11 +1,73 @@
-// Harbor Master (harbor). Owner: workstream D. Rules: docs/EXPANSIONS.md "Harbor Master".
-// Stub: fill in using the RulesModule API (engine/modules/api.ts).
+// Harbor Master (harbor). Owner: workstream D. Rules: docs/EXPANSIONS.md "Harbor Master" (HBR-*).
+// Points are derived from the board; the holder is stored in state.ext.harbor.holder and moved
+// only by the event `harbor.master` (emitted by afterCommand when the right holder changes).
 
 import type { RulesModule } from '../api.ts';
+import type { GameState } from '../../types.ts';
+
+export const MASTER_VP = 2;
+const MIN_POINTS = 3;
+
+/** Harbor points per seat (HBR-10): settlement 1, city 2, each corner once even if two harbors share it. */
+export function harborPoints(state: GameState): number[] {
+  const corners = new Set(state.board.ports.flatMap((p) => state.board.edges[p.edge].vertices));
+  const pts = state.players.map(() => 0);
+  for (const v of corners) {
+    const b = state.buildings[v];
+    if (b) pts[b.owner] += b.kind === 'city' ? 2 : 1;
+  }
+  return pts;
+}
+
+/** Who should hold the title (HBR-11 to HBR-13). Ties among rivals leave it unheld; ties with the holder keep it. */
+export function rightHolder(pts: number[], holder: number | null): number | null {
+  const best = (from: number[]) => {
+    const max = Math.max(...from.map((s) => pts[s]));
+    const top = from.filter((s) => pts[s] === max);
+    return max >= MIN_POINTS && top.length === 1 ? top[0] : null;
+  };
+  const seats = pts.map((_, i) => i);
+  if (holder !== null && pts[holder] >= MIN_POINTS) {
+    const rivals = seats.filter((s) => pts[s] > pts[holder]);
+    return rivals.length ? best(rivals) : holder;
+  }
+  return best(seats);
+}
 
 export const harbor: RulesModule = {
   id: 'harbor',
   name: 'Harbor Master',
   blurb: '2 points for the player with the most homes on harbors.',
   group: 'addon',
+
+  init(s) {
+    s.ext.harbor = { holder: null };
+  },
+
+  apply(s, e) {
+    if (e.type === 'harbor.master') s.ext.harbor.holder = e.seat as number | null;
+  },
+
+  // HBR-14: recompute after any command, whatever moved a home.
+  afterCommand(state) {
+    const pts = harborPoints(state);
+    const holder = rightHolder(pts, state.ext.harbor.holder);
+    return holder === state.ext.harbor.holder ? [] : [{ type: 'harbor.master', seat: holder, points: holder === null ? 0 : pts[holder] }];
+  },
+
+  describe(e, before) {
+    const seat = (e as unknown as { seat: number | null }).seat;
+    if (seat === null) return 'Nobody holds the Harbor Master title now';
+    return `${before?.players[seat]?.name ?? 'A player'} is the Harbor Master (${(e as unknown as { points: number }).points} harbor points)`;
+  },
+
+  vp(state, seat) {
+    return state.ext.harbor.holder === seat ? MASTER_VP : 0;
+  },
+
+  check(state) {
+    // The title trails a build by one event (the `harbor.master` that follows it), so only check what always holds.
+    const h = state.ext.harbor.holder as number | null;
+    return h === null || state.players[h] ? null : 'Harbor Master holder is not a player';
+  },
 };

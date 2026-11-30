@@ -24,7 +24,7 @@ Full rules and builder briefs: `docs/EXPANSIONS.md`. Art list: `docs/ART_NEEDED.
 | A | Open Seas (`sea`) | `v2/sea` | stub only |
 | B | Keeps & Raiders (`knights`) | `v2/knights` | stub only |
 | C | Fisherfolk (`fish`), Oil Wells (`oil`) | `v2/fish-oil` | stub only |
-| D | Gold River (`river`), Desert Caravans (`caravan`), Harbor Master (`harbor`) | `v2/river-caravan` | stub only |
+| D | Gold River (`river`), Desert Caravans (`caravan`), Harbor Master (`harbor`) | `v2/river-caravan` | engine, tests and UI done (2026-11-30); needs lead review, merge and phone/desktop screenshots; see Core requests |
 | E | Fortune Deck (`eventDeck`), Helping Hands (`helpers`), Consolation Prize (`consolation`), Underdog Coin (`charity`) | `v2/deck-catchup` | stub only |
 
 Merge order suggestion: E, D, C, A, B (smallest first; knights last because it touches the most
@@ -79,4 +79,7 @@ hooks). Re-run `npm run sim:mods` after each merge: random mixes catch interacti
 
 ## Core requests (builders write here; the lead handles them)
 
-_None yet._
+- **D / caravan, vote secrecy.** Votes are meant to be secret until all are in, but the whole game state and the `caravan.voted` event (which carries `trail` and `bid`) go to every client. Redact `state.ext.caravan.vote.votes` for other seats, and the `trail`/`bid` of `caravan.voted` events in the live feed, until `caravan.revealed`. Engine and replay need the full values; only the outgoing view must hide them.
+- **D / caravan, Longest Road refresh.** A camel placed under an existing road lengthens it and can change the Longest Road holder. `refreshLongestRoad` in `engine/game.ts` is private, so `caravan` has its own copy of the same 6 lines. Please export it from `engine/rules.ts` (or run it after every module event) and delete the copy in `engine/modules/caravan/index.ts`.
+- **D / lobby warnings.** Show in `RoomSettings.tsx`: Gold River with an empty river (`board.ext.river.edges` empty after generation) and Harbor Master with fewer than 3 harbors (`board.ports.length < 3`). Boards are made when the game starts, so a lobby check can only warn for scenarios; a post-start notice in the game log is the alternative.
+- **D / Harbor Master tie rule.** If two or more rivals tie above the holder, the title becomes unheld (spec only covers a tie with the holder). Confirm with Brandon.
