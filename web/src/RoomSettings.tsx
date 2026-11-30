@@ -2,6 +2,7 @@
 // board) on or off before the game starts. Rule sets are humans-only, so they are locked
 // while computer players are seated, and the add-computer box hides while any is on.
 
+import { useState } from 'preact/hooks';
 import { MODULES, SCENARIOS, type HouseRules, type ModuleId } from '../../engine/index.ts';
 import { api, type RoomView } from './api.ts';
 import { Icon } from './icons.tsx';
@@ -15,13 +16,20 @@ const GROUPS = [
 
 export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomView; code: string; isAdmin: boolean; onChanged: () => Promise<void> | void }) {
   const [run, err] = useRun();
-  const rules = room.rules;
+  // Show the change at once while it is being saved (the room update follows a moment later).
+  const [draft, setDraft] = useState<Partial<HouseRules> | null>(null);
+  const rules = draft ?? room.rules;
   const on = rules.modules ?? [];
   const hasBots = room.seats.some((s) => s.bot);
   const save = (next: Partial<HouseRules>) =>
     run(async () => {
-      await api.setRules(code, next);
-      await onChanged();
+      setDraft(next);
+      try {
+        await api.setRules(code, next);
+        await onChanged();
+      } finally {
+        setDraft(null);
+      }
     });
   const toggle = (id: ModuleId) => {
     const modules = on.includes(id) ? on.filter((m) => m !== id) : [...on, id];

@@ -27,9 +27,25 @@ export function pieceCount(state: GameState, seat: number): { road: number; sett
   return out;
 }
 
-/** Vertex is free and no neighbouring vertex has a building. */
+/** Terrain id of open water. Homes and roads need land; only sea-module pieces go on sea. */
+export const SEA = 'sea';
+const isSeaHex = (state: GameState, id: string) => state.board.hexes.find((h) => h.id === id)?.terrain === SEA;
+
+/** Does corner `v` touch at least one tile that is not sea? (Always true on the base board.) */
+export function landVertex(state: GameState, v: string): boolean {
+  return state.board.vertices[v].hexes.some((h) => !isSeaHex(state, h));
+}
+
+/** Does side `e` border at least one tile that is not sea? */
+export function landEdge(state: GameState, e: string): boolean {
+  const [a, b] = state.board.edges[e].vertices;
+  const hb = state.board.vertices[b].hexes;
+  return state.board.vertices[a].hexes.some((h) => hb.includes(h) && !isSeaHex(state, h));
+}
+
+/** Vertex is on land, free, and no neighbouring vertex has a building. */
 function vertexOpen(state: GameState, v: string): boolean {
-  if (state.buildings[v]) return false;
+  if (state.buildings[v] || !landVertex(state, v)) return false;
   return state.board.vertices[v].neighbors.every((n) => !state.buildings[n]);
 }
 
@@ -60,11 +76,11 @@ export function legalCitySpots(state: GameState, seat: number): string[] {
 export function legalRoadSpots(state: GameState, seat: number): string[] {
   if (state.phase === 'setup') {
     const v = state.setup?.vertex;
-    return v ? state.board.vertices[v].edges.filter((e) => !state.roads[e]) : [];
+    return v ? state.board.vertices[v].edges.filter((e) => !state.roads[e] && landEdge(state, e)) : [];
   }
   if (pieceCount(state, seat).road >= PIECE_LIMITS.road) return [];
   return Object.entries(state.board.edges)
-    .filter(([e, info]) => !state.roads[e] && info.vertices.some((v) => reaches(state, seat, v, e)))
+    .filter(([e, info]) => !state.roads[e] && landEdge(state, e) && info.vertices.some((v) => reaches(state, seat, v, e)))
     .map(([e]) => e);
 }
 

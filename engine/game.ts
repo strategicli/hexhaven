@@ -11,6 +11,7 @@ import { generateBaseBoard } from './board.ts';
 import { makeRng, randInt, randomSeed, type Rng } from './rng.ts';
 import {
   BANK_PER_RESOURCE,
+  SEA,
   canAfford,
   cardKinds,
   cardTotals,
@@ -267,6 +268,7 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
       if (state.pending.some((x) => x.kind === 'discard')) return fail('Waiting for discards');
       if (!state.board.hexes.some((h) => h.id === cmd.hex)) return fail('No such hex');
       if (cmd.hex === state.board.robber) return fail('The robber must move to a different hex');
+      if (state.board.hexes.find((h) => h.id === cmd.hex)!.terrain === SEA) return fail('The robber stays on land');
       return ok({ type: 'robberMoved', seat: me, hex: cmd.hex, victims: robberVictims(state, cmd.hex, me) });
     }
     case 'steal': {
@@ -826,7 +828,7 @@ function baseLegal(state: GameState, seat: number): Command[] {
   if (state.pending.some((x) => x.kind === 'discard')) return out;
   const top = state.pending.find((x) => x.seat === seat);
   if (top?.kind === 'moveRobber') {
-    for (const h of state.board.hexes) if (h.id !== state.board.robber) out.push({ type: 'moveRobber', hex: h.id });
+    for (const h of state.board.hexes) if (h.id !== state.board.robber && h.terrain !== SEA) out.push({ type: 'moveRobber', hex: h.id });
     return out;
   }
   if (top?.kind === 'steal') {

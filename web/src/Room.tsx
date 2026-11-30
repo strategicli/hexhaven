@@ -215,7 +215,7 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
         </button>
       )}
       {isAdmin && <Err text={startErr} />}
-      {isAdmin && room.seats.length < 3 && <p class="muted small">You need 3 or 4 players. Add a computer player or share the invite link.</p>}
+      {isAdmin && room.seats.length < 3 && <p class="muted small">You need 3 or 4 players. {room.rules.modules?.length ? 'Share the invite link (extra rule sets are for people only).' : 'Add a computer player or share the invite link.'}</p>}
       {!isAdmin && <p class="muted small">The host will start the game.</p>}
     </main>
   );
