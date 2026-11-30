@@ -13,7 +13,13 @@ const PORT_LABEL: Record<string, string> = { any: '3:1', brick: '2:1 🧱', lumb
 
 const px = (k: string) => latticeToPixel(k, SIZE);
 
-export function Board({ state }: { state: GameState }) {
+export interface Targets {
+  vertices?: string[];
+  edges?: string[];
+  hexes?: string[];
+}
+
+export function Board({ state, targets, onVertex, onEdge, onHex }: { state: GameState; targets?: Targets; onVertex?: (v: string) => void; onEdge?: (e: string) => void; onHex?: (h: string) => void }) {
   const { board } = state;
   const all = Object.keys(board.vertices).map(px);
   const xs = all.map((p) => p[0]);
@@ -106,25 +112,55 @@ export function Board({ state }: { state: GameState }) {
             <polygon points={pts.map((p) => p.join(',')).join(' ')} fill={TERRAIN_FILL[h.terrain]} class="hex" />
             {h.number !== null && (
               <>
-                <circle cx={cx} cy={cy} r={SIZE * 0.32} class="token" />
+                <circle cx={cx} cy={cy} r={SIZE * 0.36} class="token" />
                 <text x={cx} y={cy} class={red ? 'token-num red' : 'token-num'}>{h.number}</text>
               </>
             )}
-            {board.robber === h.id && <circle cx={cx} cy={cy + SIZE * 0.45} r={SIZE * 0.14} class="robber" />}
+            {board.robber === h.id && (
+              <g class="robber" data-testid="robber" transform={`translate(${cx + SIZE * 0.3},${cy + SIZE * 0.3})`}>
+                <path d="M-10,14 Q-10,-2 0,-3 Q10,-2 10,14 Z" />
+                <circle cx="0" cy="-9" r="6" />
+              </g>
+            )}
           </g>
         );
       })}
+      {targets?.hexes?.map((id) => {
+        const h = board.hexes.find((x) => x.id === id)!;
+        const pts = hexCornerKeys(h.q, h.r).map(px);
+        return <polygon key={id} points={pts.map((p) => p.join(",")).join(" ")} class="target-hex" data-testid={`hex-${id}`} onClick={() => onHex?.(id)} />;
+      })}
       {Object.entries(state.roads).map(([e, owner]) => {
-        const [a, b] = e.split('|').map(px);
-        return <line key={e} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={color(owner)} class="road" />;
+        const [a, b] = e.split("|").map(px);
+        return (
+          <g key={e}>
+            <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} class="road-edge" />
+            <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={color(owner)} class="road" />
+          </g>
+        );
       })}
       {Object.entries(state.buildings).map(([v, b]) => {
         const [x, y] = px(v);
-        const r = SIZE * (b.kind === 'city' ? 0.24 : 0.17);
-        return b.kind === 'city' ? (
-          <rect key={v} x={x - r} y={y - r} width={2 * r} height={2 * r} fill={color(b.owner)} class="piece" />
-        ) : (
-          <circle key={v} cx={x} cy={y} r={r} fill={color(b.owner)} class="piece" />
+        const k = b.kind === "city" ? 1.35 : 1;
+        const pts = [[-9, 10], [-9, -2], [0, -11], [9, -2], [9, 10]].map(([dx, dy]) => `${x + dx * k},${y + dy * k}`).join(" ");
+        return <polygon key={v} points={pts} fill={color(b.owner)} class={b.kind === "city" ? "piece city" : "piece"} data-testid={`building-${v}`} />;
+      })}
+      {targets?.edges?.map((e) => {
+        const [a, b] = e.split("|").map(px);
+        return (
+          <g key={e} class="target" data-testid={`edge-${e}`} onClick={() => onEdge?.(e)}>
+            <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} class="target-edge" />
+            <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} class="hit" />
+          </g>
+        );
+      })}
+      {targets?.vertices?.map((v) => {
+        const [x, y] = px(v);
+        return (
+          <g key={v} class="target" data-testid={`vertex-${v}`} onClick={() => onVertex?.(v)}>
+            <circle cx={x} cy={y} r={9} class="target-vertex" />
+            <circle cx={x} cy={y} r={25} class="hit" />
+          </g>
         );
       })}
     </svg>

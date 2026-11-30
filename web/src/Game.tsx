@@ -1,0 +1,543 @@
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import {
+  COSTS,
+  RESOURCES,
+  canAfford,
+  handTotal,
+  legalCitySpots,
+  legalCommands,
+  legalRoadSpots,
+  legalSettlementSpots,
+  longestRoadLength,
+  victoryPoints,
+  type Command,
+  type DevCard,
+  type Hand,
+  type Pending,
+  type Resource,
+  type TradeOffer,
+} from '../../engine/index.ts';
+import { api, type ChatMsg, type RoomView } from './api.ts';
+import { Board, type Targets } from './Board.tsx';
+import { Icon, type IconName } from './icons.tsx';
+import { BankTrade, Composer, emptyDraft, Offers, type Draft } from './Trade.tsx';
+import { Cost, Err, ICON, LABEL, prettyLog, RES_COLOR, useRun } from './util.tsx';
+
+type Tab = 'build' | 'trade' | 'cards' | 'log' | 'chat' | 'admin';
+type Open = Exclude<Pending, { kind: 'discard' }>;
+const openOf = (ps: Pending[]) => ps.find((p): p is Open => p.kind !== 'discard');
+type Mode = 'road' | 'settlement' | 'city' | null;
+
+const TAB_ICON: Record<Tab, IconName> = { build: 'hammer', trade: 'swap', cards: 'cards', log: 'list-bullets', chat: 'chat-circle', admin: 'crown' };
+const TAB_LABEL: Record<Tab, string> = { build: 'Build', trade: 'Trade', cards: 'Cards', log: 'Log', chat: 'Chat', admin: 'Admin' };
+
+const DEV_INFO: Record<DevCard, { name: string; desc: string; icon: IconName }> = {
+  knight: { name: 'Knight', desc: 'Move the robber and take a card from a neighbor.', icon: 'sword' },
+  roadBuilding: { name: 'Road Building', desc: 'Build 2 roads for free.', icon: 'road-horizon' },
+  yearOfPlenty: { name: 'Year of Plenty', desc: 'Take any 2 cards from the bank.', icon: 'hand-coins' },
+  monopoly: { name: 'Monopoly', desc: 'Pick a card type. Everyone gives you all of theirs.', icon: 'users' },
+  vp: { name: 'Victory point', desc: 'Secret. Counts 1 point at the end.', icon: 'trophy' },
+};
+
+export interface GameProps {
+  room: RoomView;
+  code: string;
+  mySeat: number | null;
+  isAdmin: boolean;
+  chat: ChatMsg[];
+  /** Name of a computer whose moves are still being shown, if any. */
+  thinking: string | null;
+  onChanged: () => Promise<void> | void;
+}
+
+export function Game(props: GameProps) {
+  const { room, code, mySeat: me, isAdmin, chat, thinking } = props;
+  const state = room.state!;
+  const [mode, setMode] = useState<Mode>(null);
+  const [tab, setTab] = useState<Tab>(me === null ? 'log' : 'build');
+  const [draft, setDraft] = useState<Draft>(emptyDraft());
+  const [run, err] = useRun();
+  const [seeBoard, setSeeBoard] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const nameOf = (s: number) => room.seats.find((x) => x.seat === s)?.name ?? state.players[s]?.name ?? `Seat ${s + 1}`;
+  const myTurn = me !== null && me === state.current;
+  const over = state.phase === 'over';
+  const legal = useMemo(() => (me !== null ? legalCommands(state, me) : []), [state, me]);
+  const has = (t: Command['type']) => legal.some((c) => c.type === t);
+
+  const anyDiscard = state.pending.some((p) => p.kind === 'discard');
+  const myDiscard = state.pending.find((p) => p.kind === 'discard' && p.seat === me);
+  const top = anyDiscard ? undefined : openOf(state.pending);
+  const freeToAct = state.phase === 'main' && state.hasRolled && state.pending.length === 0;
+
+  useEffect(() => {
+    if (!myTurn || !freeToAct) setMode(null);
+  }, [myTurn, freeToAct]);
+
+  // ---- what the board lets me tap ----
+  const targets: Targets = useMemo(() => {
+    if (me === null || over || thinking || busy) return {};
+    if (state.phase === 'setup') {
+      if (!myTurn) return {};
+      return state.setup?.vertex ? { edges: legalRoadSpots(state, me) } : { vertices: legalSettlementSpots(state, me) };
+    }
+    if (top && top.seat === me) {
+      if (top.kind === 'moveRobber') return { hexes: state.board.hexes.filter((h) => h.id !== state.board.robber).map((h) => h.id) };
+      if (top.kind === 'roadBuilding') return { edges: legalRoadSpots(state, me) };
+      return {};
+    }
+    if (myTurn && freeToAct && mode) {
+      if (mode === 'road') return canAfford(state.players[me].hand, COSTS.road) ? { edges: legalRoadSpots(state, me) } : {};
+      if (mode === 'settlement') return canAfford(state.players[me].hand, COSTS.settlement) ? { vertices: legalSettlementSpots(state, me) } : {};
+      return canAfford(state.players[me].hand, COSTS.city) ? { vertices: legalCitySpots(state, me) } : {};
+    }
+    return {};
+  }, [state, me, myTurn, mode, top, over, freeToAct, thinking, busy]);
+
+  const send = (c: Command) => {
+    if (busy) return;
+    setBusy(true);
+    run(async () => {
+      try {
+        await api.command(code, c);
+        setMode(null);
+        await props.onChanged();
+      } finally {
+        setBusy(false);
+      }
+    });
+  };
+  const onVertex = (vertex: string) => send(mode === 'city' && state.phase === 'main' ? { type: 'placeCity', vertex } : { type: 'placeSettlement', vertex });
+  const onEdge = (edge: string) => send({ type: 'placeRoad', edge });
+  const onHex = (hex: string) => send({ type: 'moveRobber', hex });
+
+  // ---- status line ----
+  const mp = me !== null ? state.players[me] : null;
+  const botName = (s: number) => room.seats.find((x) => x.seat === s)?.bot != null;
+  let status: string;
+  if (over) status = `${nameOf(state.winner ?? state.current)} won the game!`;
+  else if (thinking) status = `${thinking} is thinking…`;
+  else if (state.phase === 'setup') {
+    const first = state.setup!.step < state.players.length;
+    const ord = first ? 'first' : 'second';
+    if (myTurn) status = state.setup!.vertex ? 'Now pick a road next to your new house' : `Pick a spot for your ${ord} house`;
+    else status = botName(state.current) ? `${nameOf(state.current)} is thinking…` : `${nameOf(state.current)} is picking a spot for a ${ord} house`;
+  } else if (myDiscard?.kind === 'discard') status = `A 7 was rolled! Choose ${myDiscard.count} cards to give up`;
+  else if (anyDiscard) {
+    const w = state.pending.filter((p) => p.kind === 'discard').map((p) => nameOf(p.seat));
+    status = `Waiting for ${w.join(' and ')} to give up cards`;
+  } else if (top && top.seat === me) {
+    status =
+      top.kind === 'moveRobber' ? 'Tap a hex to move the robber'
+      : top.kind === 'steal' ? 'Choose who to take a card from'
+      : `Build a free road (${top.left} left): tap a glowing road spot`;
+  } else if (top) {
+    const what = top.kind === 'moveRobber' ? 'move the robber' : top.kind === 'steal' ? 'take a card' : 'build roads';
+    status = botName(top.seat) ? `${nameOf(top.seat)} is thinking…` : `Waiting for ${nameOf(top.seat)} to ${what}`;
+  } else if (mode && myTurn) {
+    status = `Tap a glowing spot to build a ${mode === 'settlement' ? 'house' : mode}`;
+  } else if (myTurn) status = state.hasRolled ? 'Your turn: build, trade, or end your turn' : 'Your turn: roll the dice';
+  else status = botName(state.current) ? `${nameOf(state.current)} is thinking…` : `${nameOf(state.current)}'s turn`;
+
+  const primary = (() => {
+    if (!myTurn || state.phase !== 'main' || state.pending.length) return { label: 'Wait', icon: 'hourglass' as IconName, cmd: null };
+    return state.hasRolled
+      ? { label: 'End turn', icon: 'flag' as IconName, cmd: { type: 'endTurn' } as Command }
+      : { label: 'Roll the dice', icon: 'dice-five' as IconName, cmd: { type: 'roll' } as Command };
+  })();
+
+  const counter = (o: TradeOffer) => {
+    setDraft({ give: { ...o.want }, want: { ...o.give }, to: [o.from], counterOf: o.id });
+    setTab('trade');
+  };
+
+  const canTrade = myTurn && freeToAct;
+  const tabs: Tab[] = me === null ? ['log', 'chat'] : ['build', 'trade', 'cards', 'log', 'chat', ...(isAdmin ? (['admin'] as Tab[]) : [])];
+
+  return (
+    <>
+      <div class="status" data-testid="status" role="status">
+        <span>{status}</span>
+        {state.dice && (
+          <span class="dice" data-testid="dice">
+            <Icon name="dice-five" size={18} /> {state.dice.white[0]} + {state.dice.white[1]} = {state.dice.total}
+          </span>
+        )}
+      </div>
+      <Players room={room} />
+      <div class={`main ${thinking ? 'locked' : ''}`}>
+        <section class="board-wrap">
+          <Board state={state} targets={targets} onVertex={onVertex} onEdge={onEdge} onHex={onHex} />
+        </section>
+        <aside class="side">
+          {me !== null && !over && (
+            <>
+              <Prompt state={state} me={me} nameOf={nameOf} send={send} />
+              <Offers code={code} state={state} me={me} onCounter={counter} />
+              {mp && <MyHand state={state} me={me} />}
+              <div class="actions">
+                {state.phase === 'main' && <button class="primary big" data-testid="primary-button" disabled={!primary.cmd || busy} onClick={() => primary.cmd && send(primary.cmd)}>
+                  <Icon name={primary.icon} size={24} /> {primary.label}
+                </button>}
+                {mode && (
+                  <button data-testid="build-cancel" onClick={() => setMode(null)}>
+                    <Icon name="x" /> Cancel
+                  </button>
+                )}
+              </div>
+              <Err text={err} />
+            </>
+          )}
+          <nav class="tabs" role="tablist">
+            {tabs.map((t) => (
+              <button key={t} role="tab" aria-selected={tab === t} class={tab === t ? 'on' : ''} data-testid={`tab-${t}`} onClick={() => setTab(t)}>
+                <Icon name={TAB_ICON[t]} size={18} /> {TAB_LABEL[t]}
+              </button>
+            ))}
+          </nav>
+          {tab === 'build' && me !== null && <BuildSheet state={state} me={me} legal={legal} myTurn={myTurn} freeToAct={freeToAct} mode={mode} setMode={(m) => { setMode(m); }} send={send} />}
+          {tab === 'trade' && me !== null && (
+            <>
+              <BankTrade code={code} state={state} me={me} canTrade={canTrade} />
+              <Composer code={code} state={state} me={me} draft={draft} setDraft={setDraft} canTrade={canTrade} />
+            </>
+          )}
+          {tab === 'cards' && me !== null && <DevCards state={state} me={me} has={has} send={send} />}
+          {tab === 'log' && <Log room={room} />}
+          {tab === 'chat' && <Chat chat={chat} nameOf={nameOf} code={code} canPost={me !== null} />}
+          {tab === 'admin' && isAdmin && <Admin code={code} room={room} />}
+        </aside>
+      </div>
+      {over && !seeBoard && <WinScreen room={room} onSeeBoard={() => setSeeBoard(true)} />}
+      {over && seeBoard && (
+        <div class="actions over-bar">
+          <button class="primary" onClick={() => setSeeBoard(false)} data-testid="show-win"><Icon name="trophy" /> Show the winner</button>
+        </div>
+      )}
+    </>
+  );
+}
+
+// ---- players strip ----------------------------------------------------------
+
+function Players({ room }: { room: RoomView }) {
+  const state = room.state!;
+  return (
+    <ul class="players" data-testid="players">
+      {state.players.map((p) => {
+        const seat = room.seats.find((s) => s.seat === p.seat);
+        const lr = longestRoadLength(state, p.seat);
+        const devs = Object.values(p.dev).reduce((a, b) => a + b, 0);
+        return (
+          <li key={p.seat} class={p.seat === state.current && state.phase !== 'over' ? 'current' : ''} data-testid={`player-${p.seat}`} style={{ borderLeftColor: p.color }}>
+            <div class="pname">
+              <span class="nm">{p.name}</span>
+            </div>
+            <div class="pstats">
+              <span title="Victory points" data-testid={`vp-${p.seat}`}><Icon name="trophy" size={14} /> {victoryPoints(state, p.seat)}</span>
+              <span title="Resource cards" data-testid={`cards-${p.seat}`}><Icon name="cards" size={14} /> {handTotal(p.hand)}</span>
+              <span title="Knights played"><Icon name="sword" size={14} /> {p.played.knight}</span>
+              {devs > 0 && <span title="Development cards">+{devs}</span>}
+            </div>
+            <div class="badges">
+              {state.longestRoad === p.seat && <span class="badge" data-testid={`longest-road-${p.seat}`}><Icon name="road-horizon" size={14} /> Longest road {lr}</span>}
+              {state.largestArmy === p.seat && <span class="badge" data-testid={`largest-army-${p.seat}`}><Icon name="sword" size={14} /> Largest army</span>}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+// ---- my hand ----------------------------------------------------------------
+
+function MyHand({ state, me }: { state: RoomView['state'] & object; me: number }) {
+  const p = state.players[me];
+  const total = victoryPoints(state, me, { includeHidden: true });
+  return (
+    <div class="hand" data-testid="hand">
+      <div class="cards">
+        {RESOURCES.map((r) => (
+          <span key={r} class={`rcard ${p.hand[r] ? '' : 'zero'}`} style={{ '--c': RES_COLOR[r] }} data-testid={`hand-${r}`}>
+            <span class="em">{ICON[r]}</span>
+            <b>{p.hand[r]}</b>
+            <small>{LABEL[r]}</small>
+          </span>
+        ))}
+      </div>
+      <p class="small hand-meta">
+        <span data-testid="my-vp"><Icon name="trophy" size={14} /> {total} of {state.rules.victoryPoints} points</span>
+        {(['knight', 'roadBuilding', 'yearOfPlenty', 'monopoly', 'vp'] as DevCard[]).filter((c) => p.dev[c] > 0).map((c) => (
+          <span key={c} class="devtag">
+            {DEV_INFO[c].name} {p.dev[c]}
+            {p.devNew[c] > 0 && ` (${p.devNew[c]} new: can play next turn)`}
+          </span>
+        ))}
+      </p>
+    </div>
+  );
+}
+
+// ---- prompts ----------------------------------------------------------------
+
+function Prompt({ state, me, nameOf, send }: { state: NonNullable<RoomView['state']>; me: number; nameOf: (s: number) => string; send: (c: Command) => void }) {
+  const discards = state.pending.filter((p) => p.kind === 'discard');
+  const mine = discards.find((p) => p.seat === me);
+  if (mine?.kind === 'discard') return <DiscardPicker count={mine.count} hand={state.players[me].hand} send={send} />;
+  if (discards.length) {
+    return <div class="box" data-testid="prompt-waiting"><Icon name="hourglass" /> Waiting for {discards.map((d) => nameOf(d.seat)).join(' and ')} to give up cards.</div>;
+  }
+  const top = openOf(state.pending);
+  if (!top) return null;
+  if (top.seat !== me) {
+    const what = top.kind === 'moveRobber' ? 'move the robber' : top.kind === 'steal' ? 'take a card' : 'build free roads';
+    return <div class="box" data-testid="prompt-waiting"><Icon name="hourglass" /> Waiting for {nameOf(top.seat)} to {what}.</div>;
+  }
+  if (top.kind === 'moveRobber') return <div class="box" data-testid="prompt-robber"><Icon name="hand-coins" /> Tap any hex on the board to move the robber there.</div>;
+  if (top.kind === 'roadBuilding') return <div class="box" data-testid="prompt-roads"><Icon name="road-horizon" /> Tap a glowing spot to build a free road. {top.left} left.</div>;
+  return (
+    <div class="box" data-testid="prompt-steal">
+      <h3><Icon name="users" /> Take a card from…</h3>
+      <div class="chips">
+        {top.victims.map((v) => (
+          <button key={v} class="chip" data-testid={`steal-${v}`} onClick={() => send({ type: 'steal', victim: v })}>
+            <span class="swatch" style={{ background: state.players[v].color }} /> {nameOf(v)} ({handTotal(state.players[v].hand)} cards)
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function DiscardPicker({ count, hand, send }: { count: number; hand: Hand; send: (c: Command) => void }) {
+  const [pick, setPick] = useState<Hand>({});
+  const n = handTotal(pick);
+  const bump = (r: Resource, d: number) => {
+    const v = (pick[r] ?? 0) + d;
+    if (v < 0 || v > hand[r] || (d > 0 && n >= count)) return;
+    setPick({ ...pick, [r]: v });
+  };
+  return (
+    <div class="box" data-testid="prompt-discard">
+      <h3><Icon name="cards" /> Give up {count} cards ({n} of {count})</h3>
+      <div class="res-row">
+        {RESOURCES.map((r) => (
+          <div key={r} class="res-wrap">
+            <button class={`res ${pick[r] ? 'on' : ''}`} data-testid={`discard-add-${r}`} disabled={hand[r] <= (pick[r] ?? 0) || n >= count} style={{ '--c': RES_COLOR[r] }} onClick={() => bump(r, 1)}>
+              <span class="em">{ICON[r]}</span><span>{LABEL[r]}</span><b>{pick[r] ?? 0}/{hand[r]}</b>
+            </button>
+            {(pick[r] ?? 0) > 0 && <button class="mini" aria-label={`Keep one ${LABEL[r]}`} data-testid={`discard-remove-${r}`} onClick={() => bump(r, -1)}><Icon name="minus" size={14} /></button>}
+          </div>
+        ))}
+      </div>
+      <button class="primary" data-testid="discard-confirm" disabled={n !== count} onClick={() => send({ type: 'discard', cards: pick })}>
+        <Icon name="check" /> Give up these {count}
+      </button>
+    </div>
+  );
+}
+
+// ---- build sheet --------------------------------------------------------------
+
+function BuildSheet(props: { state: NonNullable<RoomView['state']>; me: number; legal: Command[]; myTurn: boolean; freeToAct: boolean; mode: Mode; setMode: (m: Mode) => void; send: (c: Command) => void }) {
+  const { state, me, legal, myTurn, freeToAct } = props;
+  const hand = state.players[me].hand;
+  const rows: { key: 'road' | 'settlement' | 'city' | 'devCard'; label: string; icon: IconName; spot: Command['type'] }[] = [
+    { key: 'road', label: 'Road', icon: 'road-horizon', spot: 'placeRoad' },
+    { key: 'settlement', label: 'House', icon: 'house', spot: 'placeSettlement' },
+    { key: 'city', label: 'City', icon: 'buildings', spot: 'placeCity' },
+    { key: 'devCard', label: 'Dev card', icon: 'cards', spot: 'buyDevCard' },
+  ];
+  return (
+    <div class="box" data-testid="build-sheet">
+      <div class="build-grid">
+        {rows.map((r) => {
+          const ok = legal.some((c) => c.type === r.spot);
+          const why = !myTurn ? 'Wait for your turn' : !state.hasRolled ? 'Roll first' : !freeToAct ? 'Finish the open step' : !canAfford(hand, COSTS[r.key]) ? 'Not enough cards' : !ok ? (r.key === 'devCard' ? 'Deck is empty' : 'No place to build') : '';
+          const isOn = props.mode === r.key;
+          return (
+            <button key={r.key} class={`build ${isOn ? 'on' : ''}`} data-testid={`build-${r.key}`} disabled={!ok}
+              onClick={() => (r.key === 'devCard' ? props.send({ type: 'buyDevCard' }) : props.setMode(isOn ? null : r.key))}>
+              <Icon name={r.icon} size={26} />
+              <span class="bl">{r.label}</span>
+              <Cost hand={COSTS[r.key]} />
+              {why && <small class="muted">{why}</small>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ---- development cards --------------------------------------------------------
+
+function DevCards({ state, me, has, send }: { state: NonNullable<RoomView['state']>; me: number; has: (t: Command['type']) => boolean; send: (c: Command) => void }) {
+  const p = state.players[me];
+  const [picker, setPicker] = useState<'yop' | 'monopoly' | null>(null);
+  const [yop, setYop] = useState<Resource[]>([]);
+  const need = Math.min(2, handTotal(state.bank));
+  const cards = (Object.keys(DEV_INFO) as DevCard[]).filter((c) => p.dev[c] > 0 || c !== 'vp');
+  const playType: Record<string, Command['type']> = { knight: 'playKnight', roadBuilding: 'playRoadBuilding', yearOfPlenty: 'playYearOfPlenty', monopoly: 'playMonopoly' };
+  const play = (c: DevCard) => {
+    if (c === 'yearOfPlenty') { setYop([]); setPicker(picker === 'yop' ? null : 'yop'); }
+    else if (c === 'monopoly') setPicker(picker === 'monopoly' ? null : 'monopoly');
+    else send({ type: c === 'knight' ? 'playKnight' : 'playRoadBuilding' });
+  };
+  return (
+    <div class="box" data-testid="dev-cards">
+      {cards.map((c) => {
+        const info = DEV_INFO[c];
+        const canPlay = c !== 'vp' && has(playType[c]);
+        return (
+          <div key={c} class="devrow">
+            <Icon name={info.icon} size={24} />
+            <div class="grow">
+              <b>{info.name}</b> <span data-testid={`dev-count-${c}`}>x{p.dev[c]}</span>
+              <div class="muted small">{info.desc}{p.devNew[c] > 0 && c !== 'vp' ? ` ${p.devNew[c]} new: can play next turn.` : ''}</div>
+            </div>
+            {c !== 'vp' && (
+              <button data-testid={`dev-play-${c}`} disabled={!canPlay} onClick={() => play(c)}><Icon name="play" /> Play</button>
+            )}
+          </div>
+        );
+      })}
+      {picker === 'yop' && (
+        <div data-testid="year-picker">
+          <p class="small">Pick {need} cards to take ({yop.length} of {need}):</p>
+          <div class="res-row">
+            {RESOURCES.map((r) => (
+              <button key={r} class="res" data-testid={`year-pick-${r}`} disabled={yop.length >= need || state.bank[r] <= yop.filter((x) => x === r).length} style={{ '--c': RES_COLOR[r] }} onClick={() => setYop([...yop, r])}>
+                <span class="em">{ICON[r]}</span><span>{LABEL[r]}</span><b>{yop.filter((x) => x === r).length || ''}</b>
+              </button>
+            ))}
+          </div>
+          <div class="row">
+            <button class="primary" data-testid="year-confirm" disabled={yop.length !== need} onClick={() => { send({ type: 'playYearOfPlenty', resources: yop }); setPicker(null); }}><Icon name="check" /> Take them</button>
+            <button onClick={() => setYop([])}><Icon name="trash" /> Clear</button>
+          </div>
+        </div>
+      )}
+      {picker === 'monopoly' && (
+        <div data-testid="monopoly-picker">
+          <p class="small">Which card do you want from everyone?</p>
+          <div class="res-row">
+            {RESOURCES.map((r) => (
+              <button key={r} class="res" data-testid={`monopoly-pick-${r}`} style={{ '--c': RES_COLOR[r] }} onClick={() => { send({ type: 'playMonopoly', resource: r }); setPicker(null); }}>
+                <span class="em">{ICON[r]}</span><span>{LABEL[r]}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---- log, chat, admin ---------------------------------------------------------
+
+function Log({ room }: { room: RoomView }) {
+  const lines = [...room.log].reverse().slice(0, 120);
+  return (
+    <ol class="log" data-testid="log">
+      {lines.map((l) => (
+        <li key={l.seq} data-testid="log-line" class={l.reverted ? 'reverted' : l.actor.startsWith('admin') ? 'admin' : ''}>
+          {l.bot && <Icon name="robot" size={14} />} {prettyLog(l.text)}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Chat(props: { chat: ChatMsg[]; nameOf: (s: number) => string; code: string; canPost: boolean }) {
+  const [text, setText] = useState('');
+  const [run, err] = useRun();
+  const ref = useRef<HTMLOListElement>(null);
+  useEffect(() => ref.current?.scrollTo(0, ref.current.scrollHeight), [props.chat.length]);
+  const sendMsg = (e: Event) => {
+    e.preventDefault();
+    if (!text.trim()) return;
+    run(() => api.chat(props.code, text));
+    setText('');
+  };
+  return (
+    <div class="chat">
+      <ol class="log chatlog" ref={ref}>
+        {props.chat.map((m) => (
+          <li key={m.id}><strong>{props.nameOf(m.seat)}:</strong> {m.text}</li>
+        ))}
+      </ol>
+      {props.canPost && (
+        <form onSubmit={sendMsg} class="row">
+          <input value={text} maxLength={500} onInput={(e) => setText(e.currentTarget.value)} placeholder="Say something…" data-testid="chat-input" />
+          <button data-testid="chat-send"><Icon name="paper-plane-tilt" /> Send</button>
+        </form>
+      )}
+      <Err text={err} />
+    </div>
+  );
+}
+
+function Admin({ code, room }: { code: string; room: RoomView }) {
+  const [d1, setD1] = useState(3);
+  const [d2, setD2] = useState(4);
+  const [run, err] = useRun();
+  const state = room.state!;
+  return (
+    <div class="admin box">
+      <div class="row">
+        <button onClick={() => run(() => api.undo(code, 1))}><Icon name="arrow-u-up-left" /> Undo last</button>
+        <button onClick={() => run(() => api.undo(code, 2))}><Icon name="arrow-u-up-left" /> Undo 2</button>
+      </div>
+      <div class="row">
+        <span>Next roll</span>
+        <select value={d1} onChange={(e) => setD1(+e.currentTarget.value)}>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n}>{n}</option>)}</select>
+        <select value={d2} onChange={(e) => setD2(+e.currentTarget.value)}>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n}>{n}</option>)}</select>
+        <button onClick={() => run(() => api.command(code, { type: 'admin.forceDice', dice: [d1, d2] }))}><Icon name="check" /> Set</button>
+      </div>
+      <div class="row">
+        <span>Whose turn</span>
+        <select value={state.current} onChange={(e) => run(() => api.command(code, { type: 'admin.setCurrent', seat: +e.currentTarget.value }))}>
+          {state.players.map((p) => <option key={p.seat} value={p.seat}>{p.name}</option>)}
+        </select>
+      </div>
+      <div class="row">
+        <span>Points to win</span>
+        <input type="number" min={3} max={30} value={state.rules.victoryPoints}
+          onChange={(e) => run(() => api.command(code, { type: 'admin.setRules', rules: { victoryPoints: +e.currentTarget.value } }))} />
+      </div>
+      <a class="button" href={api.exportUrl(code)} download><Icon name="download" /> Save the game</a>
+      <Err text={err} />
+      <p class="muted small">More admin tools arrive later.</p>
+    </div>
+  );
+}
+
+// ---- win screen ---------------------------------------------------------------
+
+function WinScreen({ room, onSeeBoard }: { room: RoomView; onSeeBoard: () => void }) {
+  const state = room.state!;
+  const winner = state.winner ?? state.current;
+  const rows = state.players
+    .map((p) => ({ p, vp: victoryPoints(state, p.seat, { includeHidden: true }) }))
+    .sort((a, b) => b.vp - a.vp);
+  return (
+    <div class="win" data-testid="win-screen" role="dialog" aria-label="Game over">
+      <div class="win-card">
+        <Icon name="trophy" size={56} />
+        <h2 data-testid="win-title">{state.players[winner].name} won!</h2>
+        <ol class="final">
+          {rows.map(({ p, vp }) => (
+            <li key={p.seat} class={p.seat === winner ? 'champ' : ''} data-testid={`final-${p.seat}`}>
+              <span class="swatch" style={{ background: p.color }} /> <span class="grow">{p.name}</span> <b>{vp} points</b>
+            </li>
+          ))}
+        </ol>
+        <a class="button primary" href="https://collinsgames.com" data-testid="win-back"><Icon name="arrow-left" /> Back to all games</a>
+        <button onClick={onSeeBoard} data-testid="win-see-board"><Icon name="path" /> Look at the board</button>
+      </div>
+    </div>
+  );
+}

@@ -23,6 +23,7 @@
     "check": "npm run typecheck && npm test && npm run sim && npm run sim:bots:quick && npm run smoke"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@preact/preset-vite": "^2.10.2",
     "@types/node": "^24.0.0",
     "esbuild": "^0.28.2",
