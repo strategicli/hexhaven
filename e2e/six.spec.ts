@@ -17,25 +17,8 @@ async function placeFirst(page: Page, kind: 'vertex' | 'edge'): Promise<boolean>
   return true;
 }
 
-test('six players: lobby, big board, Special Building Phase with computers', async ({ page }, info) => {
-  mkdirSync(OUT, { recursive: true });
-  const shot = (n: string) => page.screenshot({ path: `${OUT}/${info.project.name}-${n}.png` });
-  await page.goto('/');
-  await page.getByTestId('player-name').fill('Tester');
-  await page.getByTestId('create-game').click();
-  for (let i = 0; i < 5; i++) await page.getByTestId('add-bot-medium').click();
-  await expect(page.getByTestId('seat-5')).toBeVisible();
-  // Six seats fill the room, and the preview shows the 30-tile board.
-  await expect(page.getByTestId('add-bot')).toHaveCount(0);
-  await expect(page.getByTestId('preview-board').locator('polygon.hex')).toHaveCount(30);
-  await expect(page.getByTestId('rule-specialBuild')).toBeChecked();
-  await page.getByTestId('preview-board').scrollIntoViewIfNeeded();
-  await shot('lobby-six');
-
-  await page.getByTestId('start-game').click();
-  const status = page.getByTestId('status');
-  // Roll for turn order, then place two settlements and two roads.
-  // Drive until the phase box shows, bounded by the clock (computers pace their moves), not by a guessed number of rounds.
+/** Roll for turn order, then place two settlements and two roads and play on until the phase box shows, bounded by the clock (computers pace their moves). */
+async function driveToPhaseBox(page: Page): Promise<void> {
   const deadline = Date.now() + 5 * 60_000;
   while (Date.now() < deadline) {
     if (await page.getByTestId('sbp-box').isVisible()) break;
@@ -53,6 +36,43 @@ test('six players: lobby, big board, Special Building Phase with computers', asy
     }
     await page.waitForTimeout(200);
   }
+}
+
+test('six players: Paired Players replaces the Special Building Phase (lobby switch, paired turn with computers)', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('player-name').fill('Tester');
+  await page.getByTestId('create-game').click();
+  for (let i = 0; i < 4; i++) await page.getByTestId('add-bot-medium').click();
+  await expect(page.getByTestId('seat-4')).toBeVisible();
+  await expect(page.getByTestId('rule-specialBuild')).toBeChecked();
+  await expect(page.getByTestId('rule-classicHarbors56')).not.toBeChecked();
+  await page.getByTestId('rule-pairedPlayers').check();
+  await expect(page.getByTestId('rule-specialBuild')).toBeDisabled();
+  await expect(page.getByTestId('rule-specialBuild')).not.toBeChecked();
+  await page.getByTestId('start-game').click();
+  await driveToPhaseBox(page);
+  await expect(page.getByTestId('sbp-box')).toContainText('Paired turn');
+  await expect(page.getByTestId('sbp-box')).not.toContainText('Special Building Phase');
+});
+
+test('six players: lobby, big board, Special Building Phase with computers', async ({ page }, info) => {
+  mkdirSync(OUT, { recursive: true });
+  const shot = (n: string) => page.screenshot({ path: `${OUT}/${info.project.name}-${n}.png` });
+  await page.goto('/');
+  await page.getByTestId('player-name').fill('Tester');
+  await page.getByTestId('create-game').click();
+  for (let i = 0; i < 5; i++) await page.getByTestId('add-bot-medium').click();
+  await expect(page.getByTestId('seat-5')).toBeVisible();
+  // Six seats fill the room, and the preview shows the 30-tile board.
+  await expect(page.getByTestId('add-bot')).toHaveCount(0);
+  await expect(page.getByTestId('preview-board').locator('polygon.hex')).toHaveCount(30);
+  await expect(page.getByTestId('rule-specialBuild')).toBeChecked();
+  await page.getByTestId('preview-board').scrollIntoViewIfNeeded();
+  await shot('lobby-six');
+
+  await page.getByTestId('start-game').click();
+  const status = page.getByTestId('status');
+  await driveToPhaseBox(page);
   await expect(page.getByTestId('sbp-box')).toBeVisible();
   await expect(page.getByTestId('sbp-box')).toContainText('Special Building Phase');
   await expect(page.getByTestId('players').locator('li')).toHaveCount(6);

@@ -74,7 +74,7 @@ test('RV-1 new games are stamped with a rules version; a game without one keeps 
   delete old.rules.rv;
   delete old.rules.options;
   assert.equal(LEGACY_DEFAULTS['river.bridgeCoins'], 1);
-  const bridge = (st: GameState) => riverModule.afterCommand!(st, [{ type: 'roadBuilt', seat: 0, edge: riverEdges(st)[0] }], makeRng(1)).map((e) => (e as { amount: number }).amount);
+  const bridge = (st: GameState) => riverModule.afterCommand!(st, [{ type: 'roadBuilt', seat: 0, edge: riverEdges(st)[0], free: true }], makeRng(1)).map((e) => (e as unknown as { amount: number }).amount);
   assert.deepEqual(bridge(s), [3], 'RIV-10 official: a bridge pays 3');
   assert.deepEqual(bridge(old), [1], 'old game: a bridge paid 1');
 });
@@ -117,9 +117,9 @@ test('KNT-37 official: the pushed knight owner picks any free corner joined by t
   const { s, path, out } = displaceScene({});
   assert.deepEqual(connectedRetreatSpots(s, path[2], 1, path[0]).sort(), [...out].sort(), 'both corners along its two roads are reachable');
   const t = run(s, 0, { type: 'knights.displace', from: path[0], vertex: path[2] });
-  const prompt = t.pending.find((p) => p.kind === 'knights.retreat')!;
+  const prompt = t.pending.find((p) => p.kind === 'knights.retreat')! as unknown as { seat: number; spots: string[] };
   assert.equal(prompt.seat, 1);
-  assert.ok(out.every((v) => (prompt.spots as string[]).includes(v)), 'the far corner is offered too');
+  assert.ok(out.every((v) => prompt.spots.includes(v)), 'the far corner is offered too');
   const u = run(t, 1, { type: 'knights.retreat', vertex: out[1] });
   assert.equal(ks(u).knights[out[1]].owner, 1);
 });
@@ -289,7 +289,7 @@ test('BASE-PAIR3 Paired Players only exists at 5-6 players, and replaces the Spe
 
 test('RIV-10/15 official: a bridge pays 3 coins; the poorest lose 2 points at once, every one tied', () => {
   const s = mk(['river']);
-  assert.deepEqual(riverModule.afterCommand!(s, [{ type: 'roadBuilt', seat: 0, edge: riverEdges(s)[0] }], makeRng(1)).map((e) => (e as { amount: number }).amount), [3]);
+  assert.deepEqual(riverModule.afterCommand!(s, [{ type: 'roadBuilt', seat: 0, edge: riverEdges(s)[0], free: true }], makeRng(1)).map((e) => (e as unknown as { amount: number }).amount), [3]);
   const t = structuredClone(s);
   t.ext.coins = [0, 0, 0];
   (t.ext.coins as number[])[0] = 5;
@@ -301,7 +301,7 @@ test('RIV-10/15 official: a bridge pays 3 coins; the poorest lose 2 points at on
 
 test('RIV-10/15 options (our old rules): a bridge pays 1, the poorest lose 1 and only after the first round', () => {
   const s = mk(['river'], { options: { 'river.bridgeCoins': 1, 'river.poorestPenalty': 1, 'river.penaltyLater': true } });
-  assert.deepEqual(riverModule.afterCommand!(s, [{ type: 'roadBuilt', seat: 0, edge: riverEdges(s)[0] }], makeRng(1)).map((e) => (e as { amount: number }).amount), [1]);
+  assert.deepEqual(riverModule.afterCommand!(s, [{ type: 'roadBuilt', seat: 0, edge: riverEdges(s)[0], free: true }], makeRng(1)).map((e) => (e as unknown as { amount: number }).amount), [1]);
   const t = structuredClone(s);
   (t.ext.coins as number[]) = [5, 0, 0];
   const bare = Object.values(t.buildings).filter((b) => b.owner === 1).reduce((a, b) => a + (b.kind === 'city' ? 2 : 1), 0);

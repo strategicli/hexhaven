@@ -281,6 +281,7 @@ for (let g = 0; g < games; g++) {
       log.push(e);
       eventsTotal++;
       bump(e.type);
+      if (e.type === 'turnEnded' && e.sbp) bump(e.sbp.paired ? 'paired turn' : 'special build slot');
       check(state, log, `${ctx()} after ${e.type}`);
       if (log.length % 32 === 0) checkpoints.set(log.length, state);
       if (log.length >= nextReplay) {
@@ -353,5 +354,5 @@ const ms = performance.now() - t0;
 console.log(`sim: ${won}/${games} games reached a winner, ${failures} invariant failures, ${eventsTotal} events, ${ms.toFixed(0)} ms`);
 const modStats = Object.keys(stats).filter((k) => (k.includes('.') && !k.startsWith('admin.')) || k.startsWith('mod:')).sort();
 if (modStats.length) console.log(`  rule sets: ${modStats.map((k) => `${k} ${stats[k]}`).join(', ')}`);
-console.log(`  coverage: ${['rolled', 'settlementBuilt', 'cityBuilt', 'devBought', 'devPlayed', 'robberMoved', 'stolen', 'discarded', 'bankTraded', 'trade completed', 'trade countered', 'undo'].map((k) => `${k} ${stats[k] ?? 0}`).join(', ')}`);
+console.log(`  coverage: ${['rolled', 'settlementBuilt', 'cityBuilt', 'devBought', 'devPlayed', 'robberMoved', 'stolen', 'discarded', 'bankTraded', 'trade completed', 'trade countered', 'paired turn', 'special build slot', 'undo'].map((k) => `${k} ${stats[k] ?? 0}`).join(', ')}`);
 process.exit(failures === 0 && (values.wacky || won === games) ? 0 : 1); // wacky numbers may make a game too long to finish: only broken rules fail the run
