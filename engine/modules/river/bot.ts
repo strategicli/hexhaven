@@ -2,8 +2,9 @@ import { bestTarget, sum, wantedCost } from '../../bots.ts';
 import type { ModuleBot } from '../api.ts';
 import { freeToAct, keepsCoreBuild, modLegal, mostWanted, shortOfGoal } from '../botkit.ts';
 import { coins } from '../coins.ts';
+import { bridgeCost, buyCost } from './index.ts';
 
-const BRIDGE_COST = { brick: 2, lumber: 1 };
+
 
 /**
  * Gold River. The plain road command is closed on river sides, so a bridge is how our road plan crosses the river:
@@ -21,15 +22,15 @@ export const riverBot: ModuleBot = {
       const short = shortOfGoal(state, seat, level);
       const others = Math.max(...state.players.filter((p) => p.seat !== seat).map((p) => coins(state, p.seat)));
       const richestNow = coins(state, seat) > others && coins(state, seat) >= 1;
-      const dropsLead = richestNow && coins(state, seat) - 2 <= others;
+      const dropsLead = richestNow && coins(state, seat) - buyCost(state) <= others;
       const big = sum(wantedCost(state, seat, level)) >= 4; // a settlement or city, not a road or card
       const r = mostWanted(state, seat, level);
-      const worth = short >= 1 && (short === 1 || (level === 'hard' && short === 2 && coins(state, seat) >= 4));
+      const worth = short >= 1 && (short === 1 || (level === 'hard' && short === 2 && coins(state, seat) >= 2 * buyCost(state)));
       if (r && worth && (!dropsLead || big)) return buys.find((c) => c.resource === r) ?? null;
     }
 
     const bridges = legal.filter((c) => c.type === 'river.buildBridge');
-    if (bridges.length && keepsCoreBuild(state, seat, BRIDGE_COST)) {
+    if (bridges.length && keepsCoreBuild(state, seat, bridgeCost(state))) {
       const first = bestTarget(state, seat, level)?.first;
       const want = bridges.find((c) => c.edge === first);
       if (want) return want;

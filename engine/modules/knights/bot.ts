@@ -12,7 +12,7 @@ import { cardOptions, inspectable, inventorHexes } from './cards.ts';
 import { knightReach } from './pieces.ts';
 import { CARDS } from './progress.ts';
 import {
-  ACTIVATE_COST, COMMODITIES, TERRAIN_COMMODITY, TRACKS, TRACK_COMMODITY, WALL_COST,
+  activateCost, COMMODITIES, TERRAIN_COMMODITY, TRACKS, TRACK_COMMODITY, wallCost,
   activeStrength, citiesOf, hexById, homesOf, isLandHex, ks, wallSpots, type Track,
 } from './state.ts';
 
@@ -185,7 +185,7 @@ function turn(state: GameState, seat: number, level: Level, _rng: Rng): Command 
     if (mineOn && pips(hexById(state, rob)?.number) >= 4) {
       const onHex = (v: string) => state.board.vertices[v].hexes.includes(rob);
       const sleeper = Object.entries(k.knights).find(([v, kn]) => kn.owner === seat && !kn.active && onHex(v));
-      if (sleeper && canAfford(hand, ACTIVATE_COST)) return { type: 'knights.activate', vertex: sleeper[0] };
+      if (sleeper && canAfford(hand, activateCost(state))) return { type: 'knights.activate', vertex: sleeper[0] };
       if (!Object.entries(k.knights).some(([v, kn]) => kn.owner === seat && onHex(v))) {
         for (const m of of('moveKnight')) if (onHex(m.vertex)) return m;
         const ready = Object.entries(k.knights).filter(([, kn]) => kn.owner === seat && kn.active && !kn.fresh).map(([v]) => v);
@@ -211,7 +211,7 @@ function turn(state: GameState, seat: number, level: Level, _rng: Rng): Command 
   const active = activeStrength(state, seat);
   const idle = Object.entries(k.knights).filter(([, x]) => x.owner === seat && !x.active).sort((a, b) => b[1].level - a[1].level);
   if (want > 0) {
-    if (raider >= 3 && active < want && idle.length && canAfford(hand, ACTIVATE_COST)) return { type: 'knights.activate', vertex: idle[0][0] };
+    if (raider >= 3 && active < want && idle.length && canAfford(hand, activateCost(state))) return { type: 'knights.activate', vertex: idle[0][0] };
     const builds = of('buildKnight');
     if (builds.length && total < want + 1 && (!saving || raider >= 4)) {
       const spot = best(builds, (c) => vertexPips(state, c.vertex));
@@ -241,7 +241,7 @@ function turn(state: GameState, seat: number, level: Level, _rng: Rng): Command 
 
   // 5. Walls when a big hand is a target for the 7.
   const walls = of('buildWall');
-  if (walls.length && handTotal(hand) >= discardLimit(state, seat) - 1 && canAfford(hand, WALL_COST) && wallSpots(state, seat).length) {
+  if (walls.length && handTotal(hand) >= discardLimit(state, seat) - 1 && canAfford(hand, wallCost(state)) && wallSpots(state, seat).length) {
     return best(walls, (c) => vertexPips(state, c.vertex)) ?? null;
   }
 

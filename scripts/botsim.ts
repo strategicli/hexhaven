@@ -3,6 +3,7 @@
 //   node scripts/botsim.ts --quick              20 mixed games (what `npm run check` runs)
 //   node scripts/botsim.ts --vs medium --games 50 --seed 3
 //   node scripts/botsim.ts --modules sea,fish   the same, with those rule sets on in every game
+//   node scripts/botsim.ts --mix --wacky        the --mix run below with random advanced numbers; --paired: 5-6 player games use Paired Players
 //   node scripts/botsim.ts --mix --games 60     every game gets a random mix of rule sets (3-6 players), played by
 //                                               all-Medium, then all-Hard computers, then 1 Hard vs 3 Easy (win rate)
 // The Hard bot rotates through every seat. Exit code 1 on an invariant failure, a stalled
@@ -18,7 +19,9 @@ import {
   decide,
   makeRng,
   MODULE_IDS,
-  PIECE_LIMITS,
+  limits,
+  BASE_OPTIONS,
+  baseDefault,
   pieceCount,
   replay,
   SCENARIOS,
@@ -39,14 +42,16 @@ const { values } = parseArgs({
     seed: { type: 'string', default: '1' },
     quick: { type: 'boolean', default: false },
     players: { type: 'string' }, // all games use this many players (2-6)
-    'turn-cap': { type: 'string', default: '300' },
+    'turn-cap': { type: 'string' }, // default 300 (1000 with --wacky: up to 16 points to win with odd costs takes longer)
     modules: { type: 'string', default: '' }, // rule sets on in every game
     mix: { type: 'boolean', default: false }, // a random mix of rule sets per game
+    wacky: { type: 'boolean', default: false }, // with --mix: random advanced numbers too (bank, deck, costs, limits, points, rule-set numbers)
+    paired: { type: 'boolean', default: false }, // with --mix: every 5-6 player game uses Paired Players
     humans: { type: 'string', default: '0' }, // this many seats are played by stand-in people (Easy logic) who get trade offers from the computers
     ab: { type: 'boolean', default: false }, // A/B check: Hard with rule-set helpers vs 3 Medium that ignore them, then Hard without them vs the same
   },
 });
-const turnCap = Number(values['turn-cap']);
+const turnCap = Number(values['turn-cap'] ?? (values.wacky ? 1000 : 300));
 const humansN = Number(values.humans);
 const fixedModules = values.modules ? (values.modules.split(',') as ModuleId[]) : [];
 for (const m of fixedModules) if (!MODULE_IDS.includes(m)) throw new Error(`unknown module ${m}`);
@@ -65,7 +70,8 @@ function check(state: GameState, ctx: string): void {
   }
   for (const p of state.players) {
     const c = pieceCount(state, p.seat);
-    if (c.road > PIECE_LIMITS.road || c.settlement > PIECE_LIMITS.settlement || c.city > PIECE_LIMITS.city) throw new Error(`${ctx}: piece limit broken`);
+    const sideways = ((state.ext.knights as { sideways?: string[] } | undefined)?.sideways ?? []).filter((v) => state.buildings[v]?.owner === p.seat).length;
+    if (c.road > limits(state).road || c.settlement > limits(state).settlement + sideways || c.city > limits(state).city) throw new Error(`${ctx}: piece limit broken`);
   }
   if (state.phase === 'over' && victoryPoints(state, state.winner!, { includeHidden: true }) < victoryTarget(state, state.winner!)) throw new Error(`${ctx}: winner has too few VP`);
 }
@@ -88,7 +94,7 @@ interface Setup {
 function playGame(levels: BotLevel[], seed: number, rules: Partial<HouseRules> = {}, plain: number[] = []): Result {
   const rng = makeRng(seed * 7919 + 13);
   const bots = new Map(levels.map((l, i) => [i, l] as const));
-  const label = rules.modules?.length ? ` [${rules.modules.join('+')}${rules.scenario ? ` on ${rules.scenario}` : ''}]` : '';
+  const label = (rules.modules?.length ? ` [${rules.modules.join('+')}${rules.scenario ? ` on ${rules.scenario}` : ''}]` : '') + (values.wacky ? ` ${JSON.stringify({ ...rules, modules: undefined, scenario: undefined })}` : '');
   const log: GameEvent[] = [createGameEvent({ players: levels.map((_, i) => ({ name: `Bot${i}` })), seed, rules })];
   let state = apply(null, log[0]);
   let actions = 0;
@@ -96,7 +102,7 @@ function playGame(levels: BotLevel[], seed: number, rules: Partial<HouseRules> =
   const humanSeats = levels.map((_, i) => i).slice(levels.length - Math.min(humansN, levels.length - 1));
   const people = humanSeats.length ? { humanSeats, offerHumans: true, botSeats: levels.map((_, i) => i).filter((i) => !humanSeats.includes(i)) } : {};
   while (state.phase !== 'over') {
-    if (state.turn > turnCap) return { winner: null, turns: state.turn, failure: values.mix ? `hit the ${turnCap}-turn cap${label}` : undefined };
+    if (state.turn > turnCap) return { winner: null, turns: state.turn, failure: values.mix ? `hit the ${turnCap}-turn cap${label} vp ${state.players.map((p) => victoryPoints(state, p.seat)).join('/')}` : undefined };
     const move = nextBotMove(state, bots, rng, { plain: new Set(plain), ...people });
     if (!move) return { winner: null, turns: state.turn, failure: `stalled${label} (turn ${state.turn}, pending ${JSON.stringify(state.pending)}, offers ${JSON.stringify(state.offers)})` };
     const res = decide(state, { kind: 'seat', seat: move.seat }, move.command, rng);
@@ -123,15 +129,35 @@ function mixRules(rng: Rng, players: number): Partial<HouseRules> {
   if (modules.length) rules.modules = modules;
   const boards = Object.values(SCENARIOS).filter((sc) => sc.requires?.length && sc.requires.every((m) => modules.includes(m)) && (!sc.players || (sc.players[0] <= players && sc.players[1] >= players)));
   if (boards.length && rng() < 0.5) rules.scenario = pickOne(rng, boards).id;
+  // Official 5-6 choices: Paired Players, the old limited Special Building Phase, the old harbor mix.
+  if (players >= 5 && (values.paired || rng() < 0.3)) rules.pairedPlayers = true;
+  if (players >= 5 && rng() < 0.25) rules.sbpClassic = true;
+  if (players >= 5 && rng() < 0.25) rules.classicHarbors56 = true;
   const options: Record<string, boolean | number> = {};
   for (const m of activeModules({ modules })) {
     for (const [k, o] of Object.entries(m.options ?? {})) {
-      if (rng() >= 1 / 3) continue;
+      if (o.adv || rng() >= 1 / 3) continue;
       options[`${m.id}.${k}`] = typeof o.default === 'boolean' ? !o.default : (o.min ?? 0) + Math.floor(rng() * ((o.max ?? 10) - (o.min ?? 0) + 1));
     }
   }
+  if (values.wacky) {
+    // Advanced numbers (the same recipe as scripts/sim.ts --wacky): each changed about one time in six.
+    const adv = [...Object.entries(BASE_OPTIONS).map(([k, o]) => [`base.${k}`, o, baseDefault(k, players)] as const), ...activeModules({ modules }).flatMap((m) => Object.entries(m.options ?? {}).filter(([, o]) => o.adv).map(([k, o]) => [`${m.id}.${k}`, o, o.default as number] as const))];
+    for (const [key, o, std] of adv) if (rng() < 1 / 6) options[key] = wackyValue(rng, o, std);
+    if (rng() < 0.3) rules.victoryPoints = 3 + Math.floor(rng() * 14);
+    if (rng() < 0.2) rules.discardLimit = 2 + Math.floor(rng() * 12);
+    if (rng() < 0.2) rules.bankRatio = 2 + Math.floor(rng() * 5);
+  }
   if (Object.keys(options).length) rules.options = options;
   return rules;
+}
+
+/** --wacky: a random advanced value, mostly near the standard one, now and then anywhere in range. */
+function wackyValue(rng: Rng, o: { min?: number; max?: number }, std: number): number {
+  const lo = o.min ?? 0;
+  const hi = o.max ?? 10;
+  if (rng() < 0.2) return lo + Math.floor(rng() * (hi - lo + 1));
+  return Math.min(hi, Math.max(lo, std + Math.floor(rng() * 5) - 2));
 }
 
 let problems = 0;

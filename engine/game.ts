@@ -588,6 +588,8 @@ function sanitizeRules(input: Partial<HouseRules>, state?: GameState): Partial<H
       const was = o[k] ?? (k.startsWith('base.') ? baseOpt(state, k.slice(5)) : optionDefault(state.rules, k));
       if (was === v) continue;
       if (spec.lock) throw new Error(`"${spec.label}" can only be changed before the game starts.`);
+      const piece = ({ 'base.limitRoad': 'road', 'base.limitSettlement': 'settlement', 'base.limitCity': 'city' } as const)[k as 'base.limitRoad'];
+      if (piece && state.players.some((p) => pieceCount(state, p.seat)[piece] > (v as number))) throw new Error(`"${spec.label}" cannot go below what a player already has on the board.`);
       o[k] = v;
       changed = true;
     }

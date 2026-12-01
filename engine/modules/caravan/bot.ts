@@ -1,9 +1,9 @@
 import { legalSettlementSpots } from '../../rules.ts';
 import type { GameState, ModCommand } from '../../types.ts';
-import type { ModuleBot } from '../api.ts';
+import { opt, type ModuleBot } from '../api.ts';
 import { modLegal } from '../botkit.ts';
 import { wantedCost } from '../../bots.ts';
-import { camelEdges, camelSides, openTrails, MAX_CAMEL_VP, type CaravanState } from './index.ts';
+import { camelEdges, camelSides, openTrails, camelVpCap, type CaravanState } from './index.ts';
 
 const ct = (state: GameState) => state.ext.caravan as CaravanState;
 
@@ -19,14 +19,14 @@ function gain(state: GameState, seat: number, i: number, edge: string, spots: Se
     if (state.buildings[v]?.owner === seat) g += 1;
     else if (!state.buildings[v] && spots.has(v)) g += 0.3;
   }
-  return Math.min(g, Math.max(0, MAX_CAMEL_VP - have));
+  return Math.min(g, Math.max(0, camelVpCap(state) - have));
 }
 
 /** Best gain over the sides a camel could take on trail `i`, for every seat. */
 function trailGains(state: GameState, i: number, sides: string[]): number[] {
   const ends = new Set(camelEdges(state).flatMap((e) => state.board.edges[e].vertices));
   return state.players.map((p) => {
-    const have = Math.min(MAX_CAMEL_VP, Object.entries(state.buildings).filter(([v, b]) => b.owner === p.seat && ends.has(v)).length);
+    const have = Math.min(camelVpCap(state), Object.entries(state.buildings).filter(([v, b]) => b.owner === p.seat && ends.has(v)).length);
     const spots = new Set(legalSettlementSpots(state, p.seat));
     return Math.max(0, ...sides.map((e) => gain(state, p.seat, i, e, spots, ends, have)));
   });
@@ -55,7 +55,15 @@ export const caravanBot: ModuleBot = {
       const want = wantedCost(state, seat, level);
       const hand = state.players[seat].hand;
       const spareOf = (r: string) => Math.max(0, hand[r] - (want[r] ?? 0));
-      const cap = level === 'hard' && mine >= 1 ? 2 : mine >= 0.8 ? 1 : 0;
+      let cap = level === 'hard' && mine >= 1 ? 2 : mine >= 0.8 ? 1 : 0;
+      if (opt<boolean>(state, 'caravan', 'openVote')) {
+        // Open bids (official): every bidder pays, so bid only the cards that put our trail in front of what is already on the table.
+        const total: Record<number, number> = {};
+        for (const v of Object.values(ct(state).vote?.votes ?? {})) total[v.trail] = (total[v.trail] ?? 0) + (v.bid.grain ?? 0) + (v.bid.wool ?? 0);
+        const rival = Math.max(0, ...Object.entries(total).filter(([t]) => +t !== trail).map(([, n]) => n));
+        const need = rival - (total[trail] ?? 0) + (builder ? 0 : 1); // the builder breaks ties
+        cap = need <= 0 ? 0 : need <= cap ? need : 0;
+      }
       const bid = { grain: 0, wool: 0 };
       for (let n = 0; n < cap; n++) {
         const r = spareOf('grain') - bid.grain >= spareOf('wool') - bid.wool ? 'grain' : 'wool';
@@ -70,7 +78,7 @@ export const caravanBot: ModuleBot = {
     if (p.kind === 'caravan.place') {
       const i = p.trail as number;
       const ends = new Set(camelEdges(state).flatMap((e) => state.board.edges[e].vertices));
-      const have = Math.min(MAX_CAMEL_VP, Object.entries(state.buildings).filter(([v, b]) => b.owner === seat && ends.has(v)).length);
+      const have = Math.min(camelVpCap(state), Object.entries(state.buildings).filter(([v, b]) => b.owner === seat && ends.has(v)).length);
       const spots = new Set(legalSettlementSpots(state, seat));
       const rivals = state.players.filter((q) => q.seat !== seat);
       const edge = modLegal(state, seat, 'caravan')

@@ -2,8 +2,8 @@
 // Functions only: nothing here runs at import time (modules are loaded before the engine).
 
 import { legalCommands } from '../game.ts';
-import { canAfford, costOf, legalCitySpots, legalSettlementSpots, pieceCount } from '../rules.ts';
-import { PIECE_LIMITS, RESOURCES, type Command, type GameState, type ModCommand, type Hand, type Resource } from '../types.ts';
+import { canAfford, costOf, legalCitySpots, legalSettlementSpots, limits, pieceCount } from '../rules.ts';
+import { RESOURCES, type Command, type GameState, type ModCommand, type Hand, type Resource } from '../types.ts';
 import type { ModuleBot } from './api.ts';
 import { short, wantedCost, neededResources, type BotLevel } from '../bots.ts';
 
@@ -17,8 +17,8 @@ export const freeToAct = (state: GameState, seat: number): boolean => state.phas
 export function coreWouldBuild(state: GameState, seat: number): boolean {
   const hand = state.players[seat].hand;
   const p = pieceCount(state, seat);
-  if (canAfford(hand, costOf(state, seat, 'city')) && p.city < PIECE_LIMITS.city && legalCitySpots(state, seat).length) return true;
-  return canAfford(hand, costOf(state, seat, 'settlement')) && p.settlement < PIECE_LIMITS.settlement && legalSettlementSpots(state, seat).length > 0;
+  if (canAfford(hand, costOf(state, seat, 'city')) && p.city < limits(state).city && legalCitySpots(state, seat).length) return true;
+  return canAfford(hand, costOf(state, seat, 'settlement')) && p.settlement < limits(state).settlement && legalSettlementSpots(state, seat).length > 0;
 }
 
 /** After paying `cost`, can this seat still afford a settlement or city it has a spot for? (so a side purchase never blocks a point) */

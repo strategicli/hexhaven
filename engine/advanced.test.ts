@@ -185,7 +185,13 @@ test('(d) out-of-range and wrong-kind values are refused politely', () => {
   refuse({ options: { 'base.cost.city.ore': 99 } }, /between 0 and 9/);
   refuse({ options: { 'base.nope': 1 } }, /Unknown rule/);
   refuse({ options: { 'base.devVp': 30 } }, /only be changed before the game starts/); // reshapes the deck
-  refuse({ options: { 'base.limitRoad': 20 } }, /only be changed before the game starts/);
+  // piece limits may change mid-game (computers read them), but never below what a player already has
+  refuse({ options: { 'base.limitRoad': 1 } }, /between 2 and 60/);
+  const third = structuredClone(g.state);
+  third.buildings[Object.keys(third.board.vertices).find((v) => !third.buildings[v])!] = { owner: 0, kind: 'settlement' };
+  const low = decide(third, admin, { type: 'admin.setRules', rules: { options: { 'base.limitSettlement': 2 } } }, makeRng(1));
+  assert.ok(!low.ok && /below what a player already has/.test(low.error));
+  assert.ok(decide(g.state, admin, { type: 'admin.setRules', rules: { options: { 'base.limitRoad': 20, 'base.limitCity': 2 } } }, makeRng(1)).ok);
 });
 
 test('(e) a mid-game change is accepted, logged in plain words, and replays', () => {

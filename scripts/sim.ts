@@ -321,7 +321,7 @@ for (let g = 0; g < games; g++) {
         const res = decide(state, { kind: 'admin', seat: 0 }, cmd, rng);
         const same = (state.rules.options?.[key] ?? (key.startsWith('base.') ? baseOpt(state, key.slice(5)) : spec.default)) === value;
         if (spec.lock && !same && res.ok) throw new Error(`${ctx()}: locked rule ${key} was changed mid-game`);
-        if (!spec.lock && !res.ok && !same) throw new Error(`${ctx()}: ${key}=${value} refused: ${res.error}`);
+        if (!spec.lock && !res.ok && !same && !/cannot go below/.test(res.error)) throw new Error(`${ctx()}: ${key}=${value} refused: ${res.error}`);
         if (res.ok) run({ kind: 'admin', seat: 0 }, cmd, true);
         bump(res.ok ? 'rule changed mid-game' : 'rule change refused');
       } else if (state.phase === 'main' && state.hasRolled && !state.sbp && !state.pending.length && roll < 0.12) {

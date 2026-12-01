@@ -24,17 +24,17 @@ import {
   devPlayable,
   handTotal,
   legalCitySpots,
+  limits,
   legalRoadSpots,
   legalSettlementSpots,
   longestRoadLength,
   pieceCount,
   tradeRatio,
   victoryPoints,
+  victoryTarget,
 } from './rules.ts';
 import {
-  COSTS,
   DEV_CARDS,
-  PIECE_LIMITS,
   RESOURCES,
   TERRAIN_RESOURCE,
   type Board,
@@ -194,7 +194,7 @@ export function expansion(state: GameState, seat: number, from?: string[], maxDi
 }
 
 export function bestTarget(state: GameState, seat: number, level: BotLevel, from?: string[], minDist = 1): (Target & { value: number }) | null {
-  const roadsLeft = PIECE_LIMITS.road - pieceCount(state, seat).road;
+  const roadsLeft = limits(state).road - pieceCount(state, seat).road;
   let best: (Target & { value: number }) | null = null;
   for (const t of expansion(state, seat, from)) {
     if (t.dist < minDist || t.dist > roadsLeft) continue;
@@ -272,7 +272,7 @@ export function longRoadPlan(state: GameState, seat: number): { edge: string; ne
   const len = longestRoadLength(state, seat);
   const other = Math.max(...state.players.filter((p) => p.seat !== seat).map((p) => longestRoadLength(state, p.seat)));
   const need = Math.max(5, other + 1) - len;
-  if (need > 2 || need > PIECE_LIMITS.road - pieces.road) return null;
+  if (need > 2 || need > limits(state).road - pieces.road) return null;
   let best: string | null = null;
   let bestLen = len;
   for (const e of legalRoadSpots(state, seat)) {
@@ -302,10 +302,10 @@ function hardGoals(state: GameState, seat: number): Goal[] {
       const p = sum(g.prod.get(v)!);
       if (p > sitePips) (site = v), (sitePips = p);
     }
-    goals.push({ kind: 'city', step: { type: 'placeCity', vertex: site }, stepCost: COSTS.city, total: COSTS.city, score: rate(1 + 0.08 * sitePips, COSTS.city, COSTS.city) });
+    goals.push({ kind: 'city', step: { type: 'placeCity', vertex: site }, stepCost: costOf(state, seat, 'city'), total: costOf(state, seat, 'city'), score: rate(1 + 0.08 * sitePips, costOf(state, seat, 'city'), costOf(state, seat, 'city')) });
   }
 
-  if (pieces.settlement < PIECE_LIMITS.settlement) {
+  if (pieces.settlement < limits(state).settlement) {
     const spots = legalSettlementSpots(state, seat);
     if (spots.length) {
       let v = spots[0];
@@ -314,12 +314,12 @@ function hardGoals(state: GameState, seat: number): Goal[] {
         const x = siteValue(state, seat, s, 'hard');
         if (x > val) (v = s), (val = x);
       }
-      goals.push({ kind: 'settlement', step: { type: 'placeSettlement', vertex: v }, stepCost: COSTS.settlement, total: COSTS.settlement, score: rate(1 + 0.05 * val, COSTS.settlement, COSTS.settlement) });
+      goals.push({ kind: 'settlement', step: { type: 'placeSettlement', vertex: v }, stepCost: costOf(state, seat, 'settlement'), total: costOf(state, seat, 'settlement'), score: rate(1 + 0.05 * val, costOf(state, seat, 'settlement'), costOf(state, seat, 'settlement')) });
     } else {
       const t = bestTarget(state, seat, 'hard');
       if (t?.first) {
-        const total = add(COSTS.settlement, times(COSTS.road, t.dist));
-        goals.push({ kind: 'settlement', step: { type: 'placeRoad', edge: t.first }, stepCost: COSTS.road, total, score: rate((1 + 0.05 * (t.value + 2.6 * t.dist)) * 0.9 ** t.dist, total, COSTS.road) });
+        const total = add(costOf(state, seat, 'settlement'), times(costOf(state, seat, 'road'), t.dist));
+        goals.push({ kind: 'settlement', step: { type: 'placeRoad', edge: t.first }, stepCost: costOf(state, seat, 'road'), total, score: rate((1 + 0.05 * (t.value + 2.6 * t.dist)) * 0.9 ** t.dist, total, costOf(state, seat, 'road')) });
       }
     }
   }
@@ -327,14 +327,14 @@ function hardGoals(state: GameState, seat: number): Goal[] {
   if (canBuy(state, seat)) {
     const knights = me.played.knight + me.dev.knight;
     const race = state.largestArmy !== seat && knights >= 1 ? 0.2 : 0;
-    const value = 0.42 + race + (myVp >= 8 ? 0.4 : 0);
-    goals.push({ kind: 'dev', step: { type: 'buyDevCard' }, stepCost: COSTS.devCard, total: COSTS.devCard, score: rate(value, COSTS.devCard, COSTS.devCard) });
+    const value = 0.42 + race + (myVp >= victoryTarget(state, seat) - 2 ? 0.4 : 0);
+    goals.push({ kind: 'dev', step: { type: 'buyDevCard' }, stepCost: costOf(state, seat, 'devCard'), total: costOf(state, seat, 'devCard'), score: rate(value, costOf(state, seat, 'devCard'), costOf(state, seat, 'devCard')) });
   }
 
   const lr = longRoadPlan(state, seat);
   if (lr) {
-    const total = times(COSTS.road, lr.need);
-    goals.push({ kind: 'longRoad', step: { type: 'placeRoad', edge: lr.edge }, stepCost: COSTS.road, total, score: rate(2 * (lr.need === 1 ? 1 : 0.7), total, COSTS.road) });
+    const total = times(costOf(state, seat, 'road'), lr.need);
+    goals.push({ kind: 'longRoad', step: { type: 'placeRoad', edge: lr.edge }, stepCost: costOf(state, seat, 'road'), total, score: rate(2 * (lr.need === 1 ? 1 : 0.7), total, costOf(state, seat, 'road')) });
   }
   return goals.sort((a, b) => b.score - a.score);
 }
@@ -345,23 +345,23 @@ function mediumGoal(state: GameState, seat: number): { cost: Hand; step: Command
   if (legalCitySpots(state, seat).length) {
     const g = geo(state.board);
     const site = [...legalCitySpots(state, seat)].sort((a, b) => sum(g.prod.get(b)!) - sum(g.prod.get(a)!))[0];
-    return { cost: COSTS.city, step: { type: 'placeCity', vertex: site } };
+    return { cost: costOf(state, seat, 'city'), step: { type: 'placeCity', vertex: site } };
   }
-  if (pieces.settlement < PIECE_LIMITS.settlement) {
+  if (pieces.settlement < limits(state).settlement) {
     const spots = legalSettlementSpots(state, seat);
     if (spots.length) {
       const v = [...spots].sort((a, b) => siteValue(state, seat, b, 'medium') - siteValue(state, seat, a, 'medium'))[0];
-      return { cost: COSTS.settlement, step: { type: 'placeSettlement', vertex: v } };
+      return { cost: costOf(state, seat, 'settlement'), step: { type: 'placeSettlement', vertex: v } };
     }
     const t = bestTarget(state, seat, 'medium');
-    if (t?.first) return { cost: COSTS.road, step: { type: 'placeRoad', edge: t.first } };
+    if (t?.first) return { cost: costOf(state, seat, 'road'), step: { type: 'placeRoad', edge: t.first } };
   }
-  return { cost: COSTS.devCard, step: { type: 'buyDevCard' } };
+  return { cost: costOf(state, seat, 'devCard'), step: { type: 'buyDevCard' } };
 }
 
 /** What a bot is currently saving for (cost of its next step). */
 export function wantedCost(state: GameState, seat: number, level: BotLevel): Hand {
-  if (level === 'hard') return hardGoals(state, seat)[0]?.stepCost ?? COSTS.devCard;
+  if (level === 'hard') return hardGoals(state, seat)[0]?.stepCost ?? costOf(state, seat, 'devCard');
   return mediumGoal(state, seat).cost;
 }
 
@@ -464,7 +464,7 @@ function respond(state: GameState, seat: number, level: BotLevel, rng: Rng): Com
   const reply = (accept: boolean): Command => ({ type: 'respondTrade', offerId: offer.id, response: accept ? 'accept' : 'decline' });
   if (!canAfford(me.hand, offer.want)) return reply(false);
   if (level === 'easy') return reply(rng() < 0.5);
-  const win = state.rules.victoryPoints;
+  const win = victoryTarget(state, offer.from);
   const theirs = vp(state, offer.from);
   if (theirs >= win - 2 && theirs >= vp(state, seat)) return reply(false); // don't feed someone near winning
   const cost = wantedCost(state, seat, level);
@@ -597,8 +597,7 @@ function settleOffers(state: GameState, seat: number, opts: BotOptions): { cmds:
 function offerToHumans(state: GameState, seat: number, want: Hand, opts: BotOptions): Command | null {
   if (!opts.offerHumans || opts.offered?.has(seat) || state.offers.some((o) => o.from === seat)) return null;
   const hand = state.players[seat].hand;
-  const win = state.rules.victoryPoints;
-  const to = (opts.humanSeats ?? []).filter((s) => s !== seat && vp(state, s) < win - 2 && handTotal(state.players[s].hand) > 0);
+  const to = (opts.humanSeats ?? []).filter((s) => s !== seat && vp(state, s) < victoryTarget(state, s) - 2 && handTotal(state.players[s].hand) > 0);
   const missing = RESOURCES.filter((r) => hand[r] < (want[r] ?? 0));
   const spare = RESOURCES.filter((r) => hand[r] - (want[r] ?? 0) >= 1);
   if (!to.length || !missing.length || !spare.length || short(hand, want) > 2) return null;
@@ -669,12 +668,12 @@ function mediumTurn(state: GameState, seat: number, opts: BotOptions): Command[]
   const cities = legalCitySpots(state, seat);
   const g = geo(state.board);
   for (const vertex of [...cities].sort((a, b) => sum(g.prod.get(b)!) - sum(g.prod.get(a)!)).slice(0, 2)) out.push({ type: 'placeCity', vertex });
-  if (pieces.settlement < PIECE_LIMITS.settlement) {
+  if (pieces.settlement < limits(state).settlement) {
     for (const vertex of [...legalSettlementSpots(state, seat)].sort((a, b) => siteValue(state, seat, b, 'medium') - siteValue(state, seat, a, 'medium')).slice(0, 2)) out.push({ type: 'placeSettlement', vertex });
   }
   // Road toward a good open spot, but only when no spot is open right now.
-  if (!legalSettlementSpots(state, seat).length || pieces.settlement >= PIECE_LIMITS.settlement) {
-    const t = pieces.settlement < PIECE_LIMITS.settlement ? bestTarget(state, seat, 'medium') : null;
+  if (!legalSettlementSpots(state, seat).length || pieces.settlement >= limits(state).settlement) {
+    const t = pieces.settlement < limits(state).settlement ? bestTarget(state, seat, 'medium') : null;
     if (t?.first) out.push({ type: 'placeRoad', edge: t.first });
   }
   if (canBuy(state, seat)) out.push({ type: 'buyDevCard' });
@@ -684,7 +683,7 @@ function mediumTurn(state: GameState, seat: number, opts: BotOptions): Command[]
   if (trade) out.push(trade);
   // Cards piling up: convert any spare to something useful rather than risk a 7.
   if (handTotal(me.hand) > 7 && !trade) {
-    const t = bankTradeToward(state, seat, { ...COSTS.settlement });
+    const t = bankTradeToward(state, seat, { ...costOf(state, seat, 'settlement') });
     if (t) out.push(t);
   }
   out.push({ type: 'endTurn' });
@@ -697,7 +696,7 @@ function hardTurn(state: GameState, seat: number, opts: BotOptions): Command[] {
   const me = state.players[seat];
   const goals = hardGoals(state, seat);
   const top = goals[0];
-  const want = top?.stepCost ?? COSTS.devCard;
+  const want = top?.stepCost ?? costOf(state, seat, 'devCard');
   const out: Command[] = devPlays(state, seat, want, 'hard');
 
   const mine = state.offers.filter((o) => o.from === seat); // (accepted ones and waiting are handled by settleOffers)
@@ -715,8 +714,7 @@ function hardTurn(state: GameState, seat: number, opts: BotOptions): Command[] {
   if (top && !mine.length && !trade && !canAfford(hand, top.stepCost)) {
     const missing = RESOURCES.filter((r) => hand[r] < (top.stepCost[r] ?? 0));
     const spare = RESOURCES.filter((r) => hand[r] - (top.stepCost[r] ?? 0) >= 1);
-    const leaderNear = state.rules.victoryPoints - 2;
-    const to = state.players.map((p) => p.seat).filter((s) => s !== seat && (opts.botSeats?.includes(s) ?? true) && vp(state, s) < leaderNear);
+    const to = state.players.map((p) => p.seat).filter((s) => s !== seat && (opts.botSeats?.includes(s) ?? true) && vp(state, s) < victoryTarget(state, s) - 2);
     if (short(hand, top.stepCost) <= 3 && missing.length && spare.length && to.length) {
       const give = spare.sort((a, b) => hand[b] - (top.stepCost[b] ?? 0) - (hand[a] - (top.stepCost[a] ?? 0)))[0];
       out.push({ type: 'offerTrade', give: { [give]: 1 }, want: { [missing[0]]: 1 }, to });
@@ -724,7 +722,7 @@ function hardTurn(state: GameState, seat: number, opts: BotOptions): Command[] {
   }
 
   if (handTotal(hand) > 7) {
-    const t = bankTradeToward(state, seat, COSTS.settlement) ?? bankTradeToward(state, seat, COSTS.city);
+    const t = bankTradeToward(state, seat, costOf(state, seat, 'settlement')) ?? bankTradeToward(state, seat, costOf(state, seat, 'city'));
     if (t) out.push(t);
   }
   out.push({ type: 'endTurn' });

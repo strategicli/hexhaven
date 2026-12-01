@@ -4,7 +4,7 @@ import type { ModuleBot } from '../api.ts';
 import { freeToAct, keepsCoreBuild, modLegal } from '../botkit.ts';
 import { pipsOf, siteValue, vertexOpen, wantedCost, type BotLevel } from '../../bots.ts';
 import { cfgOf, edgeHexes, isLandTerrain, seaOf, terrainAt } from './geometry.ts';
-import { SHIP_COST, setupShipSpots, shipSide } from './ships.ts';
+import { shipCost, setupShipSpots, shipSide } from './ships.ts';
 import { claimableIsland, pirateVictims } from './index.ts';
 
 /** What reaching a corner is worth (in pips of production): its production, gold under it, and the island bonus it would claim. */
@@ -112,7 +112,7 @@ export const seaBot: ModuleBot = {
 
     // ---- build a ship toward a good open corner (after the usual builds) ----
     const builds = legal.filter((c) => c.type === 'sea.buildShip');
-    if (builds.length && keepsCoreBuild(state, seat, SHIP_COST)) {
+    if (builds.length && keepsCoreBuild(state, seat, shipCost(state))) {
       const best = builds.map((c) => [c, reach(state, seat, level, c.edge as string, ok)] as const).sort((a, b) => b[1] - a[1])[0];
       if (best && best[1] >= need) return best[0];
     }
