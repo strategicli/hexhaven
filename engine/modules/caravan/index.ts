@@ -229,6 +229,18 @@ export const caravan: RulesModule = {
     return out;
   },
 
+  // CAR: votes stay secret until every vote is in. Viewers see who voted, not the trail or bid.
+  hideState(state) {
+    const c = cv(state);
+    if (!c?.vote || !state.pending.some((x) => x.kind === 'caravan.vote')) return state;
+    const votes = Object.fromEntries(Object.keys(c.vote.votes).map((s) => [s, { trail: -1, bid: {} }]));
+    return { ...state, ext: { ...state.ext, caravan: { ...c, vote: { ...c.vote, votes } } } };
+  },
+  hideEvent(e, state) {
+    if (e.type !== 'caravan.voted' || !state.pending.some((x) => x.kind === 'caravan.vote')) return e;
+    return { ...e, trail: -1, bid: {} };
+  },
+
   describe(e, before) {
     const name = (s: number) => before?.players[s]?.name ?? 'A player';
     const hand = (h: Hand) => Object.entries(h).filter(([, n]) => n).map(([r, n]) => `${n} ${r}`).join(' + ');

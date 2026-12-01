@@ -1046,6 +1046,16 @@ export const BASE: RulesModule = {
   describe: (e, before) => baseDescribe(e as BaseEvent, before),
 };
 
+/** The state as every viewer may see it (module secrets such as open caravan votes blanked). */
+export function publicState(state: GameState): GameState {
+  return mods(state).reduce((s, m) => m.hideState?.(s) ?? s, state);
+}
+
+/** A logged event as every viewer may see it, given the current state. */
+export function publicEvent(event: GameEvent, state: GameState): GameEvent {
+  return mods(state).reduce((e, m) => m.hideEvent?.(e, state) ?? e, event);
+}
+
 /** Every option the given modules declare, keyed "id.key". */
 export function optionSpecs(ms: readonly RulesModule[]): Record<string, NonNullable<RulesModule['options']>[string]> {
   const out: Record<string, NonNullable<RulesModule['options']>[string]> = {};

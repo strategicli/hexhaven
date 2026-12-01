@@ -105,6 +105,13 @@ export interface RulesModule {
 
   /** Sim-only invariant check: return an error message if your state is broken (piece limits, conservation...). */
   check?(state: GameState): string | null;
+  /**
+   * Secrets: what every viewer may see. `hideState` returns a copy of the state with secret parts
+   * blanked; `hideEvent` does the same for one logged event (given the current state). The server
+   * sends only the hidden versions; the engine and replays keep the full values.
+   */
+  hideState?(state: GameState): GameState;
+  hideEvent?(event: GameEvent, state: GameState): GameEvent;
 }
 
 // ---- helpers for module authors ----------------------------------------------

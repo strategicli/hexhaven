@@ -11,6 +11,8 @@ import {
   createGameEvent,
   decide,
   describe,
+  publicEvent,
+  publicState,
   SEAT_COLORS,
   type Actor,
   type AdminCommand,
@@ -492,8 +494,8 @@ function toView(r: Loaded): RoomView {
     started: r.state !== null,
     seats: r.seats.map((s) => ({ seat: s.seat, name: s.name, color: s.color, admin: !!s.admin, claimed: s.token !== null, bot: (s.bot as BotLevel | null) ?? null })),
     rules: r.rules,
-    state: r.state,
-    log: r.log.map((l, i) => (i < r.log.length - RECENT_EVENTS && l.ev ? { ...l, ev: undefined } : l)),
+    state: r.state && publicState(r.state),
+    log: r.log.map((l, i) => (i < r.log.length - RECENT_EVENTS && l.ev ? { ...l, ev: undefined } : l.ev && r.state ? { ...l, ev: publicEvent(l.ev, r.state) } : l)),
   };
 }
 
