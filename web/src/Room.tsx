@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { apply, decide, legalCommands, type Command, type GameState } from '../../engine/index.ts';
+import { apply, decide, legalCommands, viewState, type Command, type GameState } from '../../engine/index.ts';
 import { api, clearToken, getToken, hooks, setToken, type ChatMsg, type RoomView } from './api.ts';
 import { alertMe, isMuted, setMuted } from './alerts.ts';
 import { BoardPreview } from './BoardPreview.tsx';
 import { useFamily, WhoAmI } from './family.tsx';
 import { Game } from './Game.tsx';
 import { Icon } from './icons.tsx';
+import { Toasts, toastsFor, type Toast } from './Toasts.tsx';
 import { Err, useRun } from './util.tsx';
 import { RoomSettings } from './RoomSettings.tsx';
 
@@ -29,6 +30,7 @@ function useReplay(room: RoomView | null, speed: Speed): { view: RoomView | null
   const [view, setView] = useState<RoomView | null>(null);
   const viewRef = useRef<RoomView | null>(null);
   const handled = useRef(-1);
+  const handledFor = useRef<number | null | undefined>(undefined);
   const timer = useRef<number>(0);
   const [thinking, setThinking] = useState<string | null>(null);
   const speedRef = useRef(speed);
@@ -39,8 +41,10 @@ function useReplay(room: RoomView | null, speed: Speed): { view: RoomView | null
   };
   useEffect(() => {
     // Older or repeated updates (a slow fetch landing after the stream) must not replay or roll the board back.
-    if (!room || room.version <= handled.current) return;
+    // (The same version seen through different eyes, e.g. spectator then seated, still counts as new.)
+    if (!room || room.version < handled.current || (room.version === handled.current && room.viewer === handledFor.current)) return;
     handled.current = room.version;
+    handledFor.current = room.viewer;
     clearTimeout(timer.current);
     const jump = () => {
       setThinking(null);
@@ -56,7 +60,7 @@ function useReplay(room: RoomView | null, speed: Speed): { view: RoomView | null
     let st = cur.state;
     try {
       for (const l of fresh) {
-        st = apply(st, l.ev!);
+        st = viewState(apply(st, l.ev!), room.viewer ?? null); // events arrive already hidden for me; this keeps other hands to a plain count
         steps.push({ state: st, seq: l.seq, bot: l.bot, seat: l.seat, roll: l.ev!.type === 'rolled' });
       }
     } catch {
@@ -91,16 +95,22 @@ function useReplay(room: RoomView | null, speed: Speed): { view: RoomView | null
 const OPTIMISTIC = new Set(['placeSettlement', 'placeRoad', 'placeCity', 'moveRobber', 'endTurn']);
 
 /** Sound and buzz when something happens that is about me. Compares the screen before and after each update. */
-function useAlerts(view: RoomView | null, me: number | null) {
+function useAlerts(view: RoomView | null, me: number | null, toast: (text: string, tone: Toast['tone']) => void) {
   const prev = useRef<RoomView | null>(null);
   useEffect(() => {
     const p = prev.current;
     prev.current = view;
     const s0 = p?.state;
     const s1 = view?.state;
-    if (!p || !view || !s0 || !s1 || me === null || s1.phase === 'over') return;
+    if (!p || !view || !s0 || !s1 || s1.phase === 'over') return;
     const seen = p.log.at(-1)?.seq ?? 0;
     const evs = view.log.filter((l) => l.seq > seen && !l.reverted).map((l) => l.ev);
+    for (const t of toastsFor(evs, view, me)) toast(t.text, t.tone);
+    if (s1.offers.some((o) => o.from !== me && me !== null && o.to.includes(me) && !s0.offers.some((x) => x.id === o.id))) {
+      const o = s1.offers.find((x) => x.to.includes(me!) && !s0.offers.some((y) => y.id === x.id))!;
+      toast(`${s1.players[o.from]?.name ?? 'Someone'} ${o.counterOf !== undefined ? 'sent you a counter offer' : 'offered you a trade'}`, 'good');
+    }
+    if (me === null) return;
     if (evs.some((e) => e?.type === 'stolen' && e.victim === me)) return alertMe('stolen');
     if (evs.some((e) => e?.type === 'robberMoved' && e.seat !== me && e.victims.includes(me))) return alertMe('robber');
     const mine = s1.offers.find((o) => o.from === me);
@@ -130,7 +140,14 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
   viewRef.current = view;
   const thinkingRef = useRef(thinking);
   thinkingRef.current = thinking;
-  useAlerts(replayed, mySeat);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const toastId = useRef(0);
+  const toast = (text: string, tone: Toast['tone']) => {
+    const id = ++toastId.current;
+    setToasts((t) => [...t.slice(-2), { id, text, tone }]);
+    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4500);
+  };
+  useAlerts(replayed, mySeat, toast);
 
   // Who am I in this room? Also fetches the freshest room, so my own moves show without waiting for the stream.
   let tries = 0;
@@ -178,7 +195,7 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
       const base = viewRef.current;
       if (mySeat !== null && base?.state && !thinkingRef.current && OPTIMISTIC.has(cmd.type)) {
         const res = decide(base.state, { kind: 'seat', seat: mySeat }, cmd);
-        if (res.ok) setOptim({ state: res.events.reduce<GameState>((s, e) => apply(s, e), base.state), base: base.version });
+        if (res.ok) setOptim({ state: viewState(res.events.reduce<GameState>((s, e) => apply(s, e), base.state), mySeat), base: base.version });
       }
       try {
         await api.command(code, cmd);
@@ -194,7 +211,9 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
 
   useEffect(() => {
     refreshMe();
-    const es = new EventSource(`/api/rooms/${code}/stream`);
+    // With a seat token the server shows my own cards; without one it is the spectator view.
+    const tok = getToken(code);
+    const es = new EventSource(`/api/rooms/${code}/stream${tok ? `?token=${encodeURIComponent(tok)}` : ''}`);
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);
     es.onmessage = (e) => {
@@ -212,7 +231,7 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
       }
     };
     return () => es.close();
-  }, [code]);
+  }, [code, mySeat]); // reconnect once my seat is known, so the stream shows my cards
 
   // Safety net: if a computer has something to do but nobody woke it (a closed tab, a failed wake-up), do it.
   useEffect(() => {
@@ -233,6 +252,7 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
 
   return (
     <div class="room">
+      <Toasts toasts={toasts} />
       <header class="bar">
         <button class="link" onClick={onLeave} aria-label="Leave this game" data-testid="leave"><Icon name="arrow-left" /></button>
         <strong>{view.name}</strong>

@@ -595,6 +595,7 @@ export function apply(state: GameState | null, event: GameEvent): GameState {
     players: state.players.map((p) => ({ ...p, hand: { ...p.hand }, dev: { ...p.dev }, devNew: { ...p.devNew }, played: { ...p.played } })),
     bank: { ...state.bank },
     devDeck: { ...state.devDeck },
+    ...(state.rollCounts ? { rollCounts: { ...state.rollCounts } } : {}),
     buildings: { ...state.buildings },
     roads: { ...state.roads },
     pending: state.pending.map((x) => ({ ...x })),
@@ -661,6 +662,7 @@ function baseApply(s: GameState, event: BaseEvent): void {
       break;
     case 'rolled': {
       s.dice = event.dice;
+      s.rollCounts = { ...s.rollCounts, [event.dice.total]: (s.rollCounts?.[event.dice.total] ?? 0) + 1 };
       s.hasRolled = true;
       s.forcedDice = null;
       for (const [seat, gains] of Object.entries(event.gains)) move(s.bank, s.players[+seat].hand, gains);
@@ -1049,6 +1051,40 @@ export const BASE: RulesModule = {
 /** The state as every viewer may see it (module secrets such as open caravan votes blanked). */
 export function publicState(state: GameState): GameState {
   return mods(state).reduce((s, m) => m.hideState?.(s) ?? s, state);
+}
+
+/** What stands in for cards nobody but their owner may see (a hand shows as one count under this key; a stolen card in the log). */
+export const HIDDEN_CARD = '?';
+
+const collapseDev = (d: DevHand): DevHand => ({ ...emptyDev(), knight: DEV_CARDS.reduce((a, c) => a + d[c], 0) });
+
+/**
+ * The state as the player in `seat` (null = a spectator) may see it. Other players' hands become one count
+ * under HIDDEN_CARD, their development cards a plain count (hidden victory-point cards stay hidden until the
+ * game is over), and the deck's makeup a plain count. Safe to run again on its own output, so the browser
+ * re-runs it after replaying an event onto a hidden state.
+ */
+export function viewState(state: GameState, seat: number | null): GameState {
+  const s = publicState(state);
+  const over = s.phase === 'over';
+  return {
+    ...s,
+    devDeck: collapseDev(s.devDeck),
+    players: s.players.map((p) => {
+      if (p.seat === seat) return p;
+      const hand = { ...Object.fromEntries(Object.keys(s.bank).map((k) => [k, 0])), [HIDDEN_CARD]: handTotal(p.hand) };
+      return over ? { ...p, hand } : { ...p, hand, dev: collapseDev(p.dev), devNew: emptyDev() };
+    }),
+  };
+}
+
+/** A logged event as the player in `seat` may see it: only the thief and the victim see a stolen card; only the buyer sees which development card was bought. */
+export function viewEvent(event: GameEvent, state: GameState, seat: number | null): GameEvent {
+  const e = publicEvent(event, state);
+  if (e.type === 'stolen' && seat !== e.seat && seat !== e.victim) return { ...e, card: HIDDEN_CARD as Resource };
+  // A Knight stands in, so a hidden state still counts one more card in that hand.
+  if (e.type === 'devBought' && seat !== e.seat) return { ...e, card: 'knight' };
+  return e;
 }
 
 /** A logged event as every viewer may see it, given the current state. */

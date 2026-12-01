@@ -191,7 +191,10 @@ input { background: #0f1d27; width: 100%; }
 .hex { stroke: #f3e7c9; stroke-width: 2.5; }
 .token-num { font-size: 21px; font-weight: 800; paint-order: stroke; stroke: #fbf3df; stroke-width: 3px; text-anchor: middle; dominant-baseline: central; fill: #1a1a1a; pointer-events: none; }
 .token-num.red { fill: #b3261e; }
-.robber { pointer-events: none; }
+.robber { pointer-events: none; filter: drop-shadow(0 2px 3px #000a); }
+/* The number under the robber does not pay: faded and struck through, still readable. */
+.blocked { opacity: 0.5; pointer-events: none; }
+.strike { stroke: #7a1410; stroke-width: 3.5; stroke-linecap: round; }
 .road-edge { stroke: #111; stroke-width: 11; stroke-linecap: round; }
 .road { stroke-width: 7; stroke-linecap: round; }
 .piece { stroke: #111; stroke-width: 2.5; stroke-linejoin: round; }
@@ -302,3 +305,34 @@ label.check.sub { margin-left: 32px; min-height: 36px; }
 @media (max-width: 899px) and (prefers-reduced-motion: no-preference) {
   .side.sized:not(.dragging) { transition: height 0.2s ease; }
 }
+
+/* ---- polish round 2 ---- */
+.toasts { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; flex-direction: column; gap: 6px; width: min(420px, calc(100vw - 16px)); pointer-events: none; }
+.toast { background: #0f1d27f2; border: 2px solid #36566d; border-radius: var(--radius); padding: 10px 14px; font-weight: 700; box-shadow: 0 4px 14px #0009; animation: toast-in 0.2s ease-out; }
+.toast.bad { border-color: var(--danger); }
+.toast.good { border-color: var(--good); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+.log li.hl { background: #e8b04a22; border-radius: 6px; padding-left: 6px; }
+.log li.hot { background: #ff8d8033; font-weight: 700; }
+.log li.turn { color: var(--muted); border-bottom-color: #ffffff30; }
+
+/* End turn: small, next to the points line */
+.hand-meta .compact { margin-left: auto; min-height: 40px; padding: 0 14px; font-size: 0.95rem; flex: 0 0 auto; }
+
+/* An offer for me: the Trade tab shows a count and pulses until I open it */
+.tabs button { position: relative; }
+.tab-badge { position: absolute; top: 2px; right: 6px; min-width: 20px; height: 20px; border-radius: 10px; background: var(--danger); color: #1b1b1b; font-size: 0.75rem; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; }
+.tabs button.alert { border-color: var(--accent); animation: tab-pulse 1.2s ease-in-out infinite; }
+@keyframes tab-pulse { 50% { box-shadow: 0 0 0 4px #e8b04a88; } }
+@media (prefers-reduced-motion: reduce) { .tabs button.alert { animation: none; box-shadow: 0 0 0 3px #e8b04a88; } }
+
+/* Win screen: scrolls on short phones; the dice chart */
+.win { overflow-y: auto; align-items: safe center; }
+.roll-chart { margin: 0; color: var(--ink); text-align: left; background: var(--panel2); border-radius: 10px; padding: 8px 10px; }
+.roll-chart svg { width: 100%; height: auto; display: block; }
+.roll-chart .bar { fill: #4aa6a6; }
+.roll-chart .bar.seven { fill: #b3563e; }
+.roll-chart .curve { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 5 3; stroke-linejoin: round; }
+.roll-chart text { font-size: 9px; fill: var(--ink); text-anchor: middle; }
+.roll-chart .axis-n { fill: var(--muted); font-size: 10px; }

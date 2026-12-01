@@ -13,6 +13,11 @@ const TEX = SIZE * 2.2;
 const HARBOR_OUT = 0.78;
 const px = (k: string) => latticeToPixel(k, SIZE);
 
+/** A settlement is one small house; a city is a taller double-roofed block (one big peak, one small), so they never look alike. */
+const HOUSE: number[][] = [[-9, 10], [-9, -2], [0, -11], [9, -2], [9, 10]];
+const CITY: number[][] = [[-15, 11], [-15, -3], [-8, -14], [-1, -3], [-1, -1], [5, -8], [12, -1], [12, 11]];
+const piecePoints = (kind: string, x: number, y: number) => (kind === 'city' ? CITY : HOUSE).map(([dx, dy]) => `${x + dx * (kind === 'city' ? 1.15 : 1)},${y + dy * (kind === 'city' ? 1.15 : 1)}`).join(' ');
+
 export interface Targets {
   vertices?: string[];
   edges?: string[];
@@ -154,23 +159,25 @@ export function Board({ state, targets, ghost, discs = true, onVertex, onEdge, o
         const cx = pts.reduce((a, p) => a + p[0], 0) / 6;
         const cy = pts.reduce((a, p) => a + p[1], 0) / 6;
         const red = h.number === 6 || h.number === 8;
+        const blocked = board.robber === h.id; // the robber stands here: this number does not pay
         return (
           <g key={h.id}>
             <polygon points={pts.map((p) => p.join(',')).join(' ')} fill={fill(h.terrain)} class="hex" data-terrain={h.terrain} />
             {h.number !== null && (
-              <>
+              <g class={blocked ? 'blocked' : undefined} data-testid={blocked ? 'blocked-number' : undefined}>
                 {discs && <image href={art('token')} x={cx - SIZE * 0.4} y={cy - SIZE * 0.4} width={SIZE * 0.8} height={SIZE * 0.8} class="token" />}
                 <text x={cx} y={cy - 3} class={`token-num${red ? ' red' : ''}${discs ? '' : ' bare'}`}>{h.number}</text>
                 {/* Odds: one dot per way (of 36) to roll this number. Outlined so they read with or without the disc. */}
                 {Array.from({ length: 6 - Math.abs(7 - h.number) }, (_, i) => i).map((i, _n, all) => (
                   <circle key={i} cx={cx + (i - (all.length - 1) / 2) * 5} cy={cy + 11} r={1.9} class={red ? 'odds red' : 'odds'} />
                 ))}
-              </>
+                {blocked && <line x1={cx - SIZE * 0.34} y1={cy - 3} x2={cx + SIZE * 0.34} y2={cy - 3} class="strike" />}
+              </g>
             )}
-            {board.robber === h.id && (
-              <g class="robber" data-testid="robber" transform={`translate(${cx + SIZE * 0.52},${cy + SIZE * 0.4})`}>
-                {/* beside the number disc, never on top of it */}
-                <image href={art('robber')} x={-15} y={-15} width={30} height={30} />
+            {blocked && (
+              <g class="robber" data-testid="robber" transform={`translate(${cx + SIZE * 0.3},${cy + SIZE * 0.2})`}>
+                {/* big enough to spot at a glance, standing at the foot of the number so it stays readable */}
+                <image href={art('robber')} x={-24} y={-26} width={48} height={48} />
               </g>
             )}
           </g>
@@ -228,8 +235,7 @@ export function Board({ state, targets, ghost, discs = true, onVertex, onEdge, o
       })}
       {Object.entries(state.buildings).map(([v, b]) => {
         const [x, y] = px(v);
-        const k = b.kind === "city" ? 1.35 : 1;
-        const pts = [[-9, 10], [-9, -2], [0, -11], [9, -2], [9, 10]].map(([dx, dy]) => `${x + dx * k},${y + dy * k}`).join(" ");
+        const pts = piecePoints(b.kind, x, y);
         return <polygon key={v} points={pts} fill={color(b.owner)} class={b.kind === "city" ? "piece city" : "piece"} data-testid={`building-${v}`} />;
       })}
       {mods.map((m) => m.boardOver && <m.boardOver key={m.id} {...layer} />)}
@@ -243,8 +249,7 @@ export function Board({ state, targets, ghost, discs = true, onVertex, onEdge, o
         );
       })() : (() => {
         const [x, y] = px(ghost.at);
-        const k = ghost.kind === 'city' ? 1.35 : 1;
-        const pts = [[-9, 10], [-9, -2], [0, -11], [9, -2], [9, 10]].map(([dx, dy]) => `${x + dx * k},${y + dy * k}`).join(' ');
+        const pts = piecePoints(ghost.kind, x, y);
         return <polygon points={pts} fill={ghost.color} class="piece ghost" data-testid="ghost-piece" />;
       })())}
       {targets?.edges?.map((e) => {

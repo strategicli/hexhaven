@@ -52,8 +52,11 @@ export function BankTrade({ code, state, me, canTrade }: { code: string; state: 
 }
 
 /** Compose an offer to other players with taps. */
-export function Composer(props: { code: string; state: GameState; me: number; draft: Draft; setDraft: (d: Draft) => void; canTrade: boolean; freeToAct: boolean }) {
+export function Composer(props: { code: string; state: GameState; me: number; draft: Draft; setDraft: (d: Draft) => void; canTrade: boolean; canOffer: boolean; freeToAct: boolean }) {
   const { code, state, me, draft, setDraft } = props;
+  // Off turn, the rules let me ask only the current player (unless the host allowed trading between everyone).
+  const offTurn = me !== state.current && !state.rules.tradeBetweenNonCurrent;
+  const asking = state.players[state.current]?.name ?? 'the current player';
   const [run, err] = useRun();
   const hand = state.players[me].hand;
   const others = state.players.filter((p) => p.seat !== me);
@@ -71,7 +74,7 @@ export function Composer(props: { code: string; state: GameState; me: number; dr
   const counter = draft.counterOf !== undefined;
   // The engine lets anyone answer an offer with a counter once the dice are rolled and no step is open.
   // Only the current player can start a new offer.
-  const canSend = counter ? props.freeToAct : props.canTrade;
+  const canSend = counter ? props.freeToAct : props.canTrade || props.canOffer;
   const ok = canSend && handTotal(draft.give) > 0 && handTotal(draft.want) > 0 && canAfford(hand, draft.give);
   const toggle = (seat: number) => setDraft({ ...draft, to: draft.to.includes(seat) ? draft.to.filter((s) => s !== seat) : [...draft.to, seat] });
   const row = (side: 'give' | 'want') => (
@@ -91,12 +94,12 @@ export function Composer(props: { code: string; state: GameState; me: number; dr
   );
   return (
     <div class="box" data-testid="trade-composer">
-      <h3><Icon name="handshake" /> {counter ? 'Your counter offer' : 'Trade with players'}</h3>
+      <h3><Icon name="handshake" /> {counter ? 'Your counter offer' : offTurn ? `Make an offer to ${asking}` : 'Trade with players'}</h3>
       <p class="small">You give:</p>
       {row('give')}
       <p class="small">You want:</p>
       {row('want')}
-      {!counter && (
+      {!counter && !offTurn && (
         <>
           <p class="small">Send to:</p>
           <div class="chips">
@@ -112,14 +115,14 @@ export function Composer(props: { code: string; state: GameState; me: number; dr
       <div class="row">
         <button class="primary" data-testid="trade-send" disabled={!ok}
           onClick={() => run(async () => {
-            await api.command(code, { type: 'offerTrade', give: draft.give, want: draft.want, ...(counter ? { counterOf: draft.counterOf } : draft.to.length ? { to: draft.to } : {}) });
+            await api.command(code, { type: 'offerTrade', give: draft.give, want: draft.want, ...(counter ? { counterOf: draft.counterOf } : offTurn ? { to: [state.current] } : draft.to.length ? { to: draft.to } : {}) });
             setDraft(emptyDraft());
           })}>
           <Icon name="paper-plane-tilt" /> Send offer
         </button>
         <button data-testid="trade-clear" onClick={() => setDraft(emptyDraft())}><Icon name="trash" /> Clear</button>
       </div>
-      {!canSend && <p class="muted small">{counter ? 'You can send a counter offer once the dice are rolled and no step is open.' : 'You can trade after you roll, on your turn.'}</p>}
+      {!canSend && <p class="muted small">{counter ? 'You can send a counter offer once the dice are rolled and no step is open.' : offTurn ? `You can make an offer to ${asking} once they have rolled.` : 'You can trade after you roll, on your turn.'}</p>}
       <Err text={err} />
     </div>
   );

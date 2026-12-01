@@ -13,6 +13,8 @@ import {
   describe,
   publicEvent,
   publicState,
+  viewEvent,
+  viewState,
   SEAT_COLORS,
   type Actor,
   type AdminCommand,
@@ -69,6 +71,8 @@ export interface RoomView {
   rules: Partial<HouseRules>;
   state: GameState | null;
   log: LogLine[];
+  /** Whose eyes this view is for: a seat, null for a spectator, absent for the unhidden server-side view. */
+  viewer?: number | null;
 }
 
 type Shuffle = 'tiles' | 'numbers' | 'ports' | 'all';
@@ -148,8 +152,19 @@ export class Rooms {
 
   // ---- views ----
 
+  /** The room with nothing hidden. Server-side and tests only; people get viewFor. */
   async view(code: string): Promise<RoomView> {
     return toView(await this.load(code));
+  }
+
+  /**
+   * The room as the player holding `tok` may see it (other hands, bought development cards, hidden victory
+   * points and stolen cards blanked). No token, or one that matches no seat, is a spectator.
+   */
+  async viewFor(code: string, tok: string | null | undefined): Promise<RoomView> {
+    const r = await this.load(code);
+    const seat = tok ? r.seats.find((s) => s.token === tok)?.seat ?? null : null;
+    return toView(r, { seat });
   }
 
   async chat(code: string, afterId = 0): Promise<ChatRow[]> {
@@ -420,7 +435,11 @@ export class Rooms {
       exportedAt: new Date().toISOString(),
       room: { code: r.code, name: r.name, rules: r.rules },
       seats: r.seats.map((s) => ({ seat: s.seat, name: s.name, color: s.color, admin: !!s.admin, bot: s.bot ?? null })),
-      events: r.events.map((e) => ({ seq: e.seq, ts: e.ts, actor: e.actor, reverted: !!e.reverted, batch: e.batch ?? null, event: JSON.parse(e.json) })),
+      // Secrets still open (an unrevealed caravan vote) stay out of the file, same as in the per-seat views.
+      events: r.events.map((e) => {
+        const event = JSON.parse(e.json) as StoredEvent;
+        return { seq: e.seq, ts: e.ts, actor: e.actor, reverted: !!e.reverted, batch: e.batch ?? null, event: r.state && !String(event.type).startsWith('meta.') ? publicEvent(event as GameEvent, r.state) : event };
+      }),
       chat: chat.map(({ ts, seat, text }) => ({ ts, seat, text })),
     };
   }
@@ -486,16 +505,19 @@ function rebuild(room: Loaded): void {
   for (const row of room.events) fold(room, row);
 }
 
-function toView(r: Loaded): RoomView {
+/** `as` set = hide what that viewer (a seat, or null for a spectator) may not see. */
+function toView(r: Loaded, as?: { seat: number | null }): RoomView {
+  const seeEvent = (e: GameEvent) => (as ? viewEvent(e, r.state!, as.seat) : publicEvent(e, r.state!));
   return {
     code: r.code,
     name: r.name,
     version: r.version,
+    ...(as ? { viewer: as.seat } : {}),
     started: r.state !== null,
     seats: r.seats.map((s) => ({ seat: s.seat, name: s.name, color: s.color, admin: !!s.admin, claimed: s.token !== null, bot: (s.bot as BotLevel | null) ?? null })),
     rules: r.rules,
-    state: r.state && publicState(r.state),
-    log: r.log.map((l, i) => (i < r.log.length - RECENT_EVENTS && l.ev ? { ...l, ev: undefined } : l.ev && r.state ? { ...l, ev: publicEvent(l.ev, r.state) } : l)),
+    state: r.state && (as ? viewState(r.state, as.seat) : publicState(r.state)),
+    log: r.log.map((l, i) => (i < r.log.length - RECENT_EVENTS && l.ev ? { ...l, ev: undefined } : l.ev && r.state ? { ...l, ev: seeEvent(l.ev) } : l)),
   };
 }
 

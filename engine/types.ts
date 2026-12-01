@@ -204,6 +204,8 @@ export interface GameState {
   nextOffer: number;
   /** Seat that won, once someone has. */
   winner?: number | null;
+  /** How often each total (2-12) has come up this game: white dice, or the Fortune Deck card. The event die is not counted. Absent in old saved games until the next roll (rebuilt on replay). */
+  rollCounts?: Record<number, number>;
   /** Mutable state owned by rules modules, keyed by module id. Empty object in a base game. */
   ext: Record<string, any>;
 }

@@ -85,8 +85,8 @@ export function createApp(opts: AppOptions) {
   });
 
   route('GET', '/api/rooms/:code', async (req, _res, p, url) => {
-    const room = await rooms.view(p.code);
     const t = tokenOf(req, url);
+    const room = await rooms.viewFor(p.code, t);
     const me = t ? await rooms.auth(p.code, t) : null;
     return { room, me: me ? room.seats.find((s) => s.seat === me.seat) ?? null : null };
   });
@@ -105,7 +105,7 @@ export function createApp(opts: AppOptions) {
   route('POST', '/api/rooms/:code/command', async (req, _res, p, url) => {
     const b = await readJson(req);
     await rooms.command(p.code, tokenOf(req, url), b.command ?? b, { bots: b.bots !== false });
-    return { ok: true, room: await rooms.view(p.code) };
+    return { ok: true, room: await rooms.viewFor(p.code, tokenOf(req, url)) };
   });
 
   // Computer players: add (admin, before start), remove (admin, before start), wake.
@@ -127,7 +127,7 @@ export function createApp(opts: AppOptions) {
 
   route('POST', '/api/rooms/:code/bots/run', async (req, _res, p, url) => {
     const moves = await rooms.nudgeBots(p.code, tokenOf(req, url));
-    return { moves, room: await rooms.view(p.code) };
+    return { moves, room: await rooms.viewFor(p.code, tokenOf(req, url)) };
   });
 
   route('POST', '/api/rooms/:code/shuffle', async (req, _res, p, url) => {
@@ -159,9 +159,10 @@ export function createApp(opts: AppOptions) {
     return file;
   });
 
-  route('GET', '/api/rooms/:code/stream', async (req, res, p) => {
-    // Read-only, so any visitor with the room code may watch.
-    let room = await rooms.view(p.code);
+  route('GET', '/api/rooms/:code/stream', async (req, res, p, url) => {
+    // Read-only, so any visitor with the room code may watch; a seat token (?token=) shows that seat's own cards.
+    const t = tokenOf(req, url);
+    let room = await rooms.viewFor(p.code, t);
     const chat = await rooms.chat(p.code);
     let lastChat = chat.at(-1)?.id ?? 0;
     const send = (m: unknown) => res.write(`data: ${JSON.stringify(m)}\n\n`);
@@ -185,7 +186,7 @@ export function createApp(opts: AppOptions) {
       try {
         const v = await opts.store.version(room.code);
         if (v !== undefined && v !== room.version) {
-          const fresh = await rooms.view(room.code);
+          const fresh = await rooms.viewFor(room.code, t);
           const newChat = await opts.store.chatSince(room.code, lastChat);
           for (const c of newChat) send({ kind: 'chat', chat: c });
           lastChat = newChat.at(-1)?.id ?? lastChat;
