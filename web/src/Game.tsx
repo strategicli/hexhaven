@@ -474,7 +474,7 @@ function SpecialBuild({ state, me, nameOf, busy, onPass }: { state: GameState; m
           </div>
         </>
       ) : (
-        <p><Icon name="hourglass" /> {nameOf(state.current)} may build or buy.</p>
+        <p><Icon name="hourglass" /> {nameOf(state.current)} {sbp.paired ? 'may build, trade with the bank or play a card' : 'may build or buy'}.</p>
       )}
       <p class="small muted">{later.length ? `Then: ${later.join(', ')}. ` : ''}{nameOf(sbp.then)} plays next.</p>
     </div>
