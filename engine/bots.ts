@@ -19,6 +19,7 @@ import { makeRng, type Rng } from './rng.ts';
 import { activeModules, moduleById } from './modules/index.ts';
 import {
   canAfford,
+  canPay,
   cardKinds,
   costOf,
   devPlayable,
@@ -462,7 +463,7 @@ function respond(state: GameState, seat: number, level: BotLevel, rng: Rng): Com
   if (!offer) return null;
   const me = state.players[seat];
   const reply = (accept: boolean): Command => ({ type: 'respondTrade', offerId: offer.id, response: accept ? 'accept' : 'decline' });
-  if (!canAfford(me.hand, offer.want)) return reply(false);
+  if (!canPay(state, seat, offer.want)) return reply(false); // an offer may ask for gold coins (Gold River)
   if (level === 'easy') return reply(rng() < 0.5);
   const win = victoryTarget(state, offer.from);
   const theirs = vp(state, offer.from);

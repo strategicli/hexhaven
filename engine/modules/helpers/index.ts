@@ -81,7 +81,7 @@ function tips(state: GameState, seat: number): string[] {
 }
 
 /** Marlow: every (from, edge) pair that is legal now. */
-function marlowMoves(state: GameState, seat: number): { from: string; edge: string }[] {
+export function marlowMoves(state: GameState, seat: number): { from: string; edge: string }[] {
   const out: { from: string; edge: string }[] = [];
   for (const from of tips(state, seat)) {
     const roads = { ...state.roads };

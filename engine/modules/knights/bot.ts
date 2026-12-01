@@ -5,7 +5,8 @@
 import type { Command, GameState, ModPending, Pending } from '../../types.ts';
 import { RESOURCES, TERRAIN_RESOURCE } from '../../types.ts';
 import type { Rng } from '../../rng.ts';
-import { canAfford, costOf, discardLimit, handTotal, victoryPoints } from '../../rules.ts';
+import { canAfford, costOf, discardLimit, handTotal, tradeRatio, victoryPoints } from '../../rules.ts';
+import { mostWanted, shortOfGoal } from '../botkit.ts';
 import { decide, legalCommands } from '../../game.ts';
 import type { ModuleBot } from '../api.ts';
 import { cardOptions, inspectable, inventorHexes } from './cards.ts';
@@ -245,12 +246,16 @@ function turn(state: GameState, seat: number, level: Level, _rng: Rng): Command 
     return best(walls, (c) => vertexPips(state, c.vertex)) ?? null;
   }
 
-  // 6. Trade surplus off-track commodities toward the focus track (4:1, or better with a trading house).
+  // 6. Trade surplus off-track commodities (at this seat's ratio: 4:1, 3:1 at an any-card harbor with the official rule,
+  // 2:1 with a trading house): for the one card that finishes what we are saving for, else toward the focus track.
   const focus = TRACK_COMMODITY[focusTrack(state, seat)];
+  const need = shortOfGoal(state, seat, level) === 1 ? mostWanted(state, seat, level) : null;
   for (const give of COMMODITIES) {
-    if (give === focus || hand[give] < 4) continue;
-    const c: Command = { type: 'bankTrade', give, get: focus };
-    if (ok(state, seat, c)) return c;
+    if (give === focus || hand[give] < tradeRatio(state, seat, give)) continue;
+    for (const get of need ? [need, focus] : [focus]) {
+      const c: Command = { type: 'bankTrade', give, get };
+      if (ok(state, seat, c)) return c;
+    }
   }
 
   // 7. Push a weaker knight off a corner that blocks our road (KNT-37).
@@ -280,7 +285,16 @@ function prompt(state: GameState, seat: number, pending: Pending, level: Level, 
     switch (p.kind) {
       case 'knights.metroPlace': pref = city(of('metroPlace')); break;
       case 'knights.engineer': pref = city(of('buildWall')); break;
-      case 'knights.retreat': pref = city(of('retreat')); break;
+      case 'knights.retreat': { // KNT-37 official: any free corner joined by our roads. Pick a productive land corner that guards our homes or blocks a rival's road.
+        const guard = (v: string) => {
+          const near = state.board.vertices[v].neighbors;
+          const blocks = state.board.vertices[v].edges.some((e) => state.roads[e] !== undefined && state.roads[e] !== seat);
+          const home = near.some((n) => state.buildings[n]?.owner === seat) || state.buildings[v]?.owner === seat;
+          const rob = state.board.robber && state.board.vertices[v].hexes.includes(state.board.robber) ? 1.5 : 0;
+          return vertexPips(state, v) + (blocks ? 3 : 0) + (home ? 1 : 0) + rob;
+        };
+        pref = best(of('retreat'), (c) => guard(c.vertex)); break;
+      }
       case 'knights.freeKnight': pref = best(of('buildKnight'), (c) => vertexPips(state, c.vertex)) ?? of('finish')[0]; break;
       case 'knights.freePromote': pref = of('promote')[0] ?? of('finish')[0]; break;
       case 'knights.loseCity': // give up the plainest city: few pips, no wall

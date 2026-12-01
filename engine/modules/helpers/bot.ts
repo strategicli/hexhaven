@@ -1,14 +1,44 @@
-import { handTotal } from '../../rules.ts';
+import { baseOpt, canAfford, costOf, handTotal, legalSettlementSpots, longestRoadLength } from '../../rules.ts';
 import type { GameState, ModCommand } from '../../types.ts';
 import type { ModuleBot } from '../api.ts';
 import { freeToAct, modLegal, mostWanted, mostSpare, shortOfGoal } from '../botkit.ts';
-import { robberHex } from '../../bots.ts';
-import { hs } from './index.ts';
+import { bestTarget, robberHex, siteValue, type BotLevel } from '../../bots.ts';
+import { hs, marlowMoves } from './index.ts';
 
-/** How much a helper is worth keeping (higher is better). Marlow, Juno and Hazel only act when the moment comes. */
-const RANK: Record<string, number> = { rosa: 8, ada: 8, tilly: 7, barnaby: 7, pip: 6, finn: 5, otto: 4, marlow: 2, hazel: 3, juno: 3 };
+/** How much a helper is worth keeping (higher is better). Juno and Hazel only act when the moment comes; Marlow when a road move pays. */
+const RANK: Record<string, number> = { rosa: 8, ada: 8, tilly: 7, barnaby: 7, pip: 6, finn: 5, otto: 4, marlow: 4, hazel: 3, juno: 3 };
 
 const holds = (state: GameState, seat: number) => hs(state).held[seat];
+
+/**
+ * Marlow the Mover: the road move (never a ship) that opens a new settlement spot, brings the best open spot a road
+ * closer, or wins Longest Road, without losing Longest Road we hold. Null when no move is worth about a road.
+ */
+export function bestMarlow(state: GameState, seat: number, level: BotLevel): { from: string; edge: string } | null {
+  const spots = new Set(legalSettlementSpots(state, seat));
+  const target = bestTarget(state, seat, level)?.value ?? -50;
+  const len = longestRoadLength(state, seat);
+  const rival = Math.max(0, ...state.players.filter((p) => p.seat !== seat).map((p) => longestRoadLength(state, p.seat)));
+  const need = Math.max(baseOpt(state, 'longestRoad'), rival + 1);
+  const canSettle = canAfford(state.players[seat].hand, costOf(state, seat, 'settlement'));
+  let best: { from: string; edge: string } | null = null;
+  let bestScore = 2;
+  for (const mv of marlowMoves(state, seat)) {
+    if (state.roads[mv.from] !== seat) continue;
+    const roads = { ...state.roads };
+    delete roads[mv.from];
+    roads[mv.edge] = seat;
+    const s2 = { ...state, roads };
+    const fresh = legalSettlementSpots(s2, seat).filter((v) => !spots.has(v));
+    let score = fresh.length ? (canSettle ? 6 : 3) + 0.2 * Math.max(...fresh.map((v) => siteValue(s2, seat, v, level))) : 0;
+    score += Math.max(0, (bestTarget(s2, seat, level)?.value ?? -50) - target);
+    const len2 = longestRoadLength(s2, seat);
+    if (state.longestRoad !== seat && len2 >= need) score += 4;
+    if (state.longestRoad === seat && len2 < len && len2 <= rival) score -= 10;
+    if (score > bestScore) (best = mv), (bestScore = score);
+  }
+  return best;
+}
 
 /**
  * Helping Hands. Use the helper the moment it pays (free cards first), trade a weak helper for a better one in
@@ -63,6 +93,12 @@ export const helpersBot: ModuleBot = {
         return legal.filter(use).sort((a, b) => handTotal(state.players[b.target as number].hand) - handTotal(state.players[a.target as number].hand))[0] ?? null;
       case 'otto':
         return handTotal(hand) >= 4 ? (legal.find(use) ?? null) : null;
+      case 'marlow': {
+        if (!legal.some(use)) break;
+        const m = bestMarlow(state, seat, level);
+        if (m) return { type: 'helpers.use', helper: 'marlow', from: m.from, edge: m.edge };
+        break;
+      }
       default:
         break;
     }
