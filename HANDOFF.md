@@ -86,7 +86,7 @@ nothing is left to take). Core requests for the lead: none.
   `structuredClone`). Per-module copy-on-write only if long replays get slow again (`ponytail:` in game.ts).
 - Admin tools (set hand, free edit) only know resource and module cards, not module pieces
   (ships, knights). Add per-module admin hooks in a later phase if wanted.
-- Max 4 players everywhere; 5–6 players not in scope.
+- Players: 2 to 6 (see "5–6 players" below).
 
 ## Core requests (builders write here; the lead handles them)
 
@@ -153,3 +153,8 @@ Done: city icon (two roofs); robber 44 px beside the number, number under it fad
 Limits: game export keeps stolen-card and bought-card identities (a file must replay), but now blanks an unrevealed caravan vote (`publicEvent`); importing a file saved mid-vote loses that vote. Module secrets other than the caravan vote (Keeps and Raiders progress cards, Fortune Deck order in `dice.extra`) are not hidden yet. A game over shows every dev card. The Gentle start skipped 7s are not counted in the dice chart.
 
 Tests: `engine/secrets.test.ts`, `server/secrets.test.ts`, `e2e/polish2.spec.ts` (writes screenshots to `C:/dev/_scratch/hexhaven-polish2-shots`; set `E2E_PORT` if another run holds 18321).
+
+## 5–6 players (branch `v2/six`)
+
+Done: 30-tile board (2 deserts, 28 tokens, 11 harbors), bank 24 and a 34-card dev deck at 5 or 6 players, seats up to 6 (lobby, colors, player strip scrolls and keeps the current player in view), Special Building Phase (room toggle `specialBuild`, on by default at 5-6; state `sbp`; a `turnEnded` event carries `sbp`; a Pass prompt in the side panel), every rule set scaled (rules in docs/EXPANSIONS.md Part 1, "5–6 players", SIX-1 to SIX-19): Open Seas 5/6-player island maps plus the Grand Fleet board, Keeps & Raiders commodities and decks, Fisherfolk 8 grounds, Oil Wells 6 wells. Computers still base-game only and pass in the phase. Sim: `scripts/sim.ts --players 2-6` (default), `scripts/botsim.ts --players 6`. Boards with a player range refuse other counts at start (room shows a warning). Old games replay unchanged (the new fields only exist in 5-6 player games).
+Left: nothing known. Phone: the 6-player sea map is small until zoomed (pinch or the + button).

@@ -168,13 +168,23 @@ export function cardKinds(state: GameState): string[] {
 }
 
 /** How many of each card kind exist in a game with these rules (bank + all hands). */
-export function cardTotals(rules: HouseRules): Record<string, number> {
-  const out: Record<string, number> = Object.fromEntries(RESOURCES.map((r) => [r, BANK_PER_RESOURCE]));
-  for (const m of activeModules(rules)) Object.assign(out, m.cards);
+export function cardTotals(rules: HouseRules, players = 4): Record<string, number> {
+  const big = isBig(players);
+  const out: Record<string, number> = Object.fromEntries(RESOURCES.map((r) => [r, big ? BANK_PER_RESOURCE_BIG : BANK_PER_RESOURCE]));
+  // 5-6 players: a rule set's own cards grow by half (12 -> 18, 15 -> 23).
+  for (const m of activeModules(rules)) for (const [k, n] of Object.entries(m.cards ?? {})) out[k] = big ? Math.ceil(n * 1.5) : n;
   return out;
 }
 
 export const BANK_PER_RESOURCE = 19;
+export const BANK_PER_RESOURCE_BIG = 24;
+/** Five or six players: the larger board, bigger bank and deck, and the Special Building Phase. */
+export const isBig = (players: number) => players >= 5;
+
+/** Is the Special Building Phase in play (5-6 players, room setting on)? */
+export function sbpOn(state: { rules: HouseRules; players: unknown[] }): boolean {
+  return isBig(state.players.length) && state.rules.specialBuild === true;
+}
 
 /** Player-facing name of a module id (falls back to the id). */
 export function moduleName(id: string): string {

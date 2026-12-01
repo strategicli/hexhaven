@@ -8,7 +8,7 @@
 import { parseArgs } from 'node:util';
 import {
   apply,
-  BANK_PER_RESOURCE,
+  cardTotals,
   createGameEvent,
   decide,
   makeRng,
@@ -28,6 +28,7 @@ const { values } = parseArgs({
     vs: { type: 'string' },
     seed: { type: 'string', default: '1' },
     quick: { type: 'boolean', default: false },
+    players: { type: 'string' }, // all games use this many players (2-6)
     'turn-cap': { type: 'string', default: '300' },
   },
 });
@@ -36,7 +37,7 @@ const turnCap = Number(values['turn-cap']);
 function check(state: GameState, ctx: string): void {
   for (const r of RESOURCES) {
     const held = state.players.reduce((a, p) => a + p.hand[r], 0);
-    if (held + state.bank[r] !== BANK_PER_RESOURCE) throw new Error(`${ctx}: ${r} not conserved`);
+    if (held + state.bank[r] !== cardTotals(state.rules, state.players.length)[r]) throw new Error(`${ctx}: ${r} not conserved`);
     if (state.bank[r] < 0 || state.players.some((p) => p.hand[r] < 0)) throw new Error(`${ctx}: negative ${r}`);
   }
   for (const p of state.players) {
@@ -128,13 +129,14 @@ if (values.quick) {
   const n = Number(values.games) === 200 ? 20 : games;
   series('quick mixed', n, (g) => {
     const rng = makeRng(g + 1);
-    const count = 3 + (g % 2);
+    const count = values.players ? Number(values.players) : 3 + (g % 4); // 3, 4, 5, 6 players in turn
     return { levels: Array.from({ length: count }, () => LEVELS[Math.floor(rng() * 3)]), hardSeat: null };
   }, seed0);
 } else {
   const rival = (vs: BotLevel) => (g: number) => {
-    const hardSeat = g % 4;
-    return { levels: Array.from({ length: 4 }, (_, i) => (i === hardSeat ? 'hard' : vs)) as BotLevel[], hardSeat };
+    const n = values.players ? Number(values.players) : 4;
+    const hardSeat = g % n;
+    return { levels: Array.from({ length: n }, (_, i) => (i === hardSeat ? 'hard' : vs)) as BotLevel[], hardSeat };
   };
   if (!values.vs || values.vs === 'easy') series('1 Hard vs 3 Easy  ', games, rival('easy'), seed0, 70);
   if (!values.vs || values.vs === 'medium') series('1 Hard vs 3 Medium', games, rival('medium'), seed0, 45);

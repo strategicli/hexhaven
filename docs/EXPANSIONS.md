@@ -966,6 +966,35 @@ Used when Open Seas is on and the room chose no scenario (the `sea` board hook).
 
 ---
 
+## 5–6 players
+
+The game seats 2 to 6. Five or six players use the larger board, a bigger supply and the Special Building Phase. Piece limits per player do not change (roads 15, settlements 5, cities 4, and every rule set's own limits). Code: `isBig(players)` in `engine/rules.ts`; `createGameEvent` sets everything below once, at game creation, so games already saved (2 to 4 players) replay exactly as before.
+
+### Base game
+- SIX-1. **Board.** 30 tiles in rows of 3, 4, 5, 6, 5, 4 and 3: forest 6, pasture 6, fields 6, hills 5, mountains 5 and 2 deserts. 28 number tokens: 2 and 12 twice each, every other number except 7 three times. Eleven harbors (6 any-resource 3:1 and one 2:1 harbor for each resource), spread evenly around the coast. The robber starts on the first desert. The no-adjacent-6/8 house rule and the lobby shuffles work as on the small board.
+- SIX-2. **Supply.** The bank holds 24 of each resource (19 with fewer players). The development deck has 34 cards: 20 Knights, 5 Victory Points, 3 each of Road Building, Year of Plenty and Monopoly.
+- SIX-3. **Seats.** Rooms hold up to 6 people. Computer players still play only the base game, at any count up to 6.
+- SIX-4. **Special Building Phase.** Room setting `specialBuild`, on by default for 5 or 6 players, never used with fewer. When a player ends their turn, every other player gets one slot to build or buy, in turn order starting with the player after the one who just played and ending with the player before them. Then the regular turn goes to the next player (the one whose slot came first).
+  - In a slot a player may: build a road, settlement or city (and, with rule sets, a ship, knight, wall or bridge), buy a development card, answer any prompt a build raises, or **Pass**.
+  - A player may not: roll, trade with the bank, a harbor or other players, play any card, or use a rule set's other powers (refining, fish, helpers, coins, knight moves and so on).
+  - A card bought in a slot can be played from that player's next regular turn. A player who reaches the points needed during their own slot wins at once.
+  - The slot is a `turnEnded` event with an `sbp` field (who builds after, and who plays next), so per-turn counters of rule sets reset at each slot; state holds `sbp` while the phase runs. Passing is the `endTurn` command. The admin "set current player" command ends the phase.
+  - The turn number counts regular turns only.
+
+### Rule sets at 5–6 players
+- SIX-10. **Open Seas.** The random island map has two bigger sizes on a radius-6 grid. 5 players: 44 land tiles, a home island of 18 to 23, 3 gold tiles, 2 deserts, 13 harbors, fog hides 10 tiles. 6 players: 50 land tiles, a home island of 20 to 25, 4 gold tiles, 2 deserts, 15 harbors, fog hides 12 tiles. All other generator rules (SCN-10 to SCN-18) are the same, and the unit test runs 300 seeds for 5 and for 6 players. One hand-made board for 5 or 6 players: **Grand Fleet** (`sea-grand-fleet`, 13 points, island bonus 1; chosen from a generated 6-player map and checked by the same board tests). If the generator ever fails, the nearest hand-made board for the count is used (Grand Fleet at 5 or 6). The older hand-made boards keep their own player ranges; a room whose seat count is outside a chosen board's range is refused at start with a clear message (COMB-30 applies to every board).
+- SIX-11. **Keeps & Raiders.** Raider strength is already the number of cities on the board, so it grows with the table: no change. The raider track stays at 7 steps. Each player still has six knights, so more knights stand on the board. Commodity supply: paper, cloth and coin 18 each (12 with fewer players). Progress decks: every card that has 3 or more copies gets one more, so 21 cards per deck (63 in all, 18 per deck at 4 players or fewer).
+- SIX-12. **Fisherfolk.** 8 fishing grounds instead of 6 (numbers 4, 5, 5, 6, 8, 9, 9, 10). Open Seas: up to 8 qualifying sea tiles. The 30-tile board has no hexagon-shaped frame, so the 8 grounds are frame tiles touching the coast, spread evenly around the board and never sharing a corner. The lake replaces the desert with the most land neighbours (the other desert stays). The fish bag is unchanged (it reshuffles when empty).
+- SIX-13. **Oil Wells.** 6 wells instead of 4 (the first four still on different terrains; none adjacent). Oil supply 23 (15 with fewer players).
+- SIX-14. **Gold River.** The river is made as before on the largest island (RIV-1). The richest/poorest rule uses all players: the "poorest" penalty still needs a single player with the fewest coins.
+- SIX-15. **Desert Caravans.** With 2 deserts, the oasis is the first desert by id (CAR-1). The other desert stays a plain desert.
+- SIX-16. **Harbor Master.** 11 harbors: nothing changes.
+- SIX-17. **Fortune Deck.** Unchanged. Events that go "everyone, starting with the roller" run through all players.
+- SIX-18. **Helping Hands.** The 10 helpers stay. Six players each hold one and 3 are shown, leaving 1 in the stack; five players leave 2. Helpers are not usable in a Special Building slot.
+- SIX-19. **Consolation Prize and Underdog Coin.** Unchanged. "Fewest points" with many players can be a tie between several players; they all benefit, and Underdog Coin gives nothing when everyone is tied (option).
+
+---
+
 # Part 2: Building the rule sets
 
 Everything below is for builders. Part 1 says WHAT the rules are; this part says WHERE the

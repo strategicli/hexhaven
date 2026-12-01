@@ -277,6 +277,8 @@ export function Game(props: GameProps) {
   } else if (mode && myTurn) {
     const label = items.find((i) => i.key === mode)?.label.toLowerCase() ?? mode;
     status = picking ? `Tap the piece to move` : `Tap a glowing spot: ${label}`;
+  } else if (state.sbp) {
+    status = botName(state.current) ? `${nameOf(state.current)} is thinking…` : myTurn ? 'Special Building Phase: build or buy, or pass' : `Special Building Phase: ${nameOf(state.current)} may build or buy`;
   } else if (myTurn) status = state.hasRolled ? 'Your turn: build, trade, or end your turn' : 'Your turn: roll the dice';
   else status = botName(state.current) ? `${nameOf(state.current)} is thinking…` : `${nameOf(state.current)}'s turn`;
 
@@ -293,9 +295,9 @@ export function Game(props: GameProps) {
     setSnap((s) => (s === 'peek' ? 'half' : s));
   };
 
-  const canTrade = myTurn && freeToAct;
+  const canTrade = myTurn && freeToAct && !state.sbp; // no trading in the Special Building Phase
   /** Not my turn, but I may still ask the current player for a trade (the engine allows exactly that). */
-  const canOffer = me !== null && !myTurn && freeToAct;
+  const canOffer = me !== null && !myTurn && freeToAct && !state.sbp;
   const offersForMe = me !== null ? state.offers.filter((o) => o.to.includes(me)) : [];
   // A counter draft only makes sense while the offer it answers is still open and addressed to me.
   useEffect(() => {
@@ -330,7 +332,7 @@ export function Game(props: GameProps) {
   useEffect(() => {
     if (needsKey) setSnap((s) => (s === 'peek' ? 'half' : s));
   }, [needsKey]);
-  const endTurnBtn = state.phase === 'main' && !myPrompt && (
+  const endTurnBtn = state.phase === 'main' && !myPrompt && !state.sbp && (
     <button class={`primary big${primary.cmd?.type === 'roll' ? '' : ' compact'}`} data-testid="primary-button" disabled={!primary.cmd || busy} onClick={() => primary.cmd && (primary.cmd.type === 'endTurn' ? setConfirmEnd(true) : send(primary.cmd))}>
       <Icon name={primary.icon} size={20} /> {primary.label}
     </button>
@@ -373,6 +375,7 @@ export function Game(props: GameProps) {
             <div class="side-fixed">
               {mp && view && <MyHand view={view} mods={mods} aside={compactPrimary && !confirmEnd ? endTurnBtn : null} />}
               <TurnOrder state={state} me={me} nameOf={nameOf} send={sendCmd} />
+              {state.sbp && !myPrompt && <SpecialBuild state={state} me={me} nameOf={nameOf} busy={busy} onPass={() => send({ type: 'endTurn' })} />}
               {preview && (
                 <div class="confirm-bar" data-testid="confirm-bar" role="group" aria-label="Confirm your build">
                   <p class="confirm-text"><b>{previewInfo(preview, state, me).text}</b> {previewInfo(preview, state, me).cost && <Cost hand={previewInfo(preview, state, me).cost!} />}</p>
@@ -450,13 +453,44 @@ export function Game(props: GameProps) {
   );
 }
 
+// ---- Special Building Phase (5-6 players) ----
+
+/** Between turns, each other player in order may build or buy. A big Pass button makes skipping quick. */
+function SpecialBuild({ state, me, nameOf, busy, onPass }: { state: GameState; me: number; nameOf: (s: number) => string; busy: boolean; onPass: () => void }) {
+  const sbp = state.sbp!;
+  const mine = state.current === me;
+  const later = sbp.left.map(nameOf);
+  return (
+    <div class="box sbp" data-testid="sbp-box">
+      <h3><Icon name="hammer" /> Special Building Phase</h3>
+      {mine ? (
+        <>
+          <p>Your turn to build or buy. No trading and no playing cards.</p>
+          <div class="actions">
+            <button class="primary big" data-testid="sbp-pass" disabled={busy} onClick={onPass}><Icon name="flag" size={24} /> Pass</button>
+          </div>
+        </>
+      ) : (
+        <p><Icon name="hourglass" /> {nameOf(state.current)} may build or buy.</p>
+      )}
+      <p class="small muted">{later.length ? `Then: ${later.join(', ')}. ` : ''}{nameOf(sbp.then)} plays next.</p>
+    </div>
+  );
+}
+
 // ---- players strip ----------------------------------------------------------
 
 function Players({ room, me }: { room: RoomView; me: number | null }) {
   const state = room.state!;
   const over = state.phase === 'over';
+  const ref = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    // Only the strip scrolls (never the page): bring the current player into view.
+    const ul = ref.current, li = ul?.querySelector<HTMLElement>('li.current');
+    if (ul && li) ul.scrollTo({ left: li.offsetLeft - ul.offsetLeft - 8, behavior: 'smooth' });
+  }, [state.current]);
   return (
-    <ul class="players" data-testid="players">
+    <ul class="players" data-testid="players" ref={ref}>
       {state.players.map((p) => {
         const seat = room.seats.find((s) => s.seat === p.seat);
         const lr = longestRoadLength(state, p.seat);

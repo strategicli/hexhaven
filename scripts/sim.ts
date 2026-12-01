@@ -3,6 +3,7 @@
 // every event.
 //   node scripts/sim.ts [--games 200] [--steps 6000] [--seed 1] [--replay-every 40]
 //                       [--modules sea,knights]   every game uses exactly these rule sets
+//                       [--players 2-6]           player count range (default 2-6; 5-6 use the big board and Special Building Phase)
 //                       [--mix]                   every game uses a random mix of rule sets
 // Rule-set games also run each module's check() invariant and pick module commands often.
 
@@ -18,6 +19,8 @@ import {
   createGameEvent,
   DEV_CARDS,
   DEV_DECK,
+  DEV_DECK_BIG,
+  isBig,
   decide,
   handTotal,
   legalCommands,
@@ -51,6 +54,7 @@ const { values } = parseArgs({
     'replay-every': { type: 'string', default: '40' },
     modules: { type: 'string', default: '' },
     mix: { type: 'boolean', default: false },
+    players: { type: 'string', default: '2-6' },
     'max-failures': { type: 'string', default: '3' },
     only: { type: 'string', default: '' }, // debug: play just this game number (writes _sim-fail.json on failure)
   },
@@ -61,6 +65,9 @@ const games = Number(values.games);
 const maxSteps = Number(values.steps);
 const replayEvery = Number(values['replay-every']);
 const master = makeRng(Number(values.seed));
+const [minPlayers, maxPlayers] = values.players.split('-').map(Number);
+const playerRange: [number, number] = [minPlayers, maxPlayers ?? minPlayers];
+if (!(playerRange[0] >= 2 && playerRange[1] <= 6 && playerRange[0] <= playerRange[1])) throw new Error('--players must be like 2-6');
 
 const t0 = performance.now();
 let eventsTotal = 0;
@@ -71,7 +78,8 @@ const bump = (k: string) => (stats[k] = (stats[k] ?? 0) + 1);
 
 function check(state: GameState, log: GameEvent[], ctx: string): void {
   if (state.seq !== log.length) throw new Error(`${ctx}: seq ${state.seq} != log ${log.length}`);
-  const totals = cardTotals(state.rules);
+  const totals = cardTotals(state.rules, state.players.length);
+  const deck = isBig(state.players.length) ? DEV_DECK_BIG : DEV_DECK;
   for (const r of cardKinds(state)) {
     const held = state.players.reduce((a, p) => a + p.hand[r], 0);
     if (held + state.bank[r] !== totals[r]) throw new Error(`${ctx}: ${r} not conserved`);
@@ -84,13 +92,13 @@ function check(state: GameState, log: GameEvent[], ctx: string): void {
   let devTotal = 0;
   for (const c of DEV_CARDS) {
     const inPlay = state.devDeck[c] + state.players.reduce((a, p) => a + p.dev[c] + p.played[c], 0);
-    if (inPlay !== DEV_DECK[c]) throw new Error(`${ctx}: ${c} cards not conserved`);
+    if (inPlay !== deck[c]) throw new Error(`${ctx}: ${c} cards not conserved`);
     if (state.devDeck[c] < 0 || state.players.some((p) => p.dev[c] < 0 || p.devNew[c] < 0 || p.devNew[c] > p.dev[c])) {
       throw new Error(`${ctx}: bad dev count`);
     }
     devTotal += inPlay;
   }
-  if (devTotal !== 25) throw new Error(`${ctx}: deck is not 25 cards`);
+  if (devTotal !== (isBig(state.players.length) ? 34 : 25)) throw new Error(`${ctx}: deck is the wrong size`);
   for (const p of state.players) {
     const c = pieceCount(state, p.seat);
     if (c.road > PIECE_LIMITS.road || c.settlement > PIECE_LIMITS.settlement || c.city > PIECE_LIMITS.city) {
@@ -201,10 +209,13 @@ for (let g = 0; g < games; g++) {
   const rules: Partial<HouseRules> = {};
   const modules = values.mix ? MODULE_IDS.filter(() => rng() < 0.3) : fixedModules;
   if (modules.length) rules.modules = modules;
-  const boards = Object.values(SCENARIOS).filter((sc) => sc.requires?.length && sc.requires.every((m) => modules.includes(m)));
+  const fits = (sc: (typeof SCENARIOS)[string]) => !sc.players || (sc.players[0] <= playerRange[1] && sc.players[1] >= playerRange[0]);
+  const boards = Object.values(SCENARIOS).filter((sc) => sc.requires?.length && sc.requires.every((m) => modules.includes(m)) && fits(sc));
   if (boards.length && rng() < 0.5) rules.scenario = pickOne(rng, boards).id;
-  const [lo, hi] = (rules.scenario && SCENARIOS[rules.scenario].players) || [2, 4];
-  const players = lo + Math.floor(rng() * (hi - lo + 1));
+  const [lo, hi] = (rules.scenario && SCENARIOS[rules.scenario].players) || [2, 6];
+  const from = Math.max(lo, playerRange[0]);
+  const players = from + Math.floor(rng() * (Math.min(hi, playerRange[1]) - from + 1));
+  if (players >= 5 && rng() < 0.2) rules.specialBuild = false;
   if (rng() < 0.5) rules.turnOrderRoll = true;
   if (rng() < 0.5) rules.orderReroll = true;
   if (rng() < 0.4) rules.gentleStart = true;
@@ -269,7 +280,7 @@ for (let g = 0; g < games; g++) {
         check(state, log, `${ctx()} (undo)`);
         bump('undo');
         continue;
-      } else if (state.phase === 'main' && state.hasRolled && !state.pending.length && roll < 0.12) {
+      } else if (state.phase === 'main' && state.hasRolled && !state.sbp && !state.pending.length && roll < 0.12) {
         randomTrade(state, rng, run);
         continue;
       }

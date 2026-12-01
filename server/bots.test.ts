@@ -37,15 +37,18 @@ describe('computer players', () => {
     assert.deepEqual(a, { seat: 2, name: 'Computer (Hard)' });
     const b = await rooms.addBot(host.code, host.token, 'hard');
     assert.equal(b.name, 'Computer 2 (Hard)');
+    await rooms.addBot(host.code, host.token, 'hard');
+    await rooms.addBot(host.code, host.token, 'hard');
     await assert.rejects(rooms.addBot(host.code, host.token, 'easy'), /Room is full/);
     let v = await rooms.view(host.code);
     assert.equal(v.seats.length, MAX_SEATS);
-    assert.deepEqual(v.seats.map((s) => s.bot), [null, null, 'hard', 'hard']);
-    assert.equal(new Set(v.seats.map((s) => s.color)).size, 4);
+    assert.deepEqual(v.seats.map((s) => s.bot), [null, null, 'hard', 'hard', 'hard', 'hard']);
+    assert.equal(new Set(v.seats.map((s) => s.color)).size, 6);
 
     await assert.rejects(rooms.removeBot(host.code, host.token, 1), /No computer player/); // a person, not a bot
     await assert.rejects(rooms.removeBot(host.code, host.token, 2), /last seat/); // only the last seat can go
-    await rooms.removeBot(host.code, host.token, 3);
+    await rooms.removeBot(host.code, host.token, 5);
+    for (const seat of [4, 3]) await rooms.removeBot(host.code, host.token, seat);
     v = await rooms.view(host.code);
     assert.deepEqual(v.seats.map((s) => [s.seat, s.bot]), [[0, null], [1, null], [2, 'hard']]); // nothing renumbered
     await assert.rejects(rooms.join(host.code, 'Cat', 2), /not available/); // computer seats can't be claimed

@@ -5,7 +5,7 @@
 
 import type { RulesModule } from '../api.ts';
 import { fail, isOn, needFree, ok, opt } from '../api.ts';
-import { buildGraph, hexCornerKeys, hexId, hexNeighbors } from '../../board.ts';
+import { buildGraph, hexCenter, hexCornerKeys, hexId, hexNeighbors } from '../../board.ts';
 import { shuffle, type Rng } from '../../rng.ts';
 import { handTotal, legalRoadSpots, pieceCount, victoryPoints } from '../../rules.ts';
 import { DEV_CARDS, PIECE_LIMITS, RESOURCES } from '../../types.ts';
@@ -28,6 +28,8 @@ export interface FishState {
 }
 
 export const GROUND_NUMBERS = [4, 5, 6, 8, 9, 10];
+/** 5-6 players: eight grounds, the extra two numbered 5 and 9. */
+const GROUND_NUMBERS_BIG = [...GROUND_NUMBERS, 5, 9];
 export const LAKE_NUMBERS = [2, 3, 11, 12];
 /** Fish cost of each reward (FSH-16). */
 export const FISH_COST = { robber: 2, steal: 3, bank: 4, road: 5, devcard: 7 } as const;
@@ -50,6 +52,29 @@ function sharesCorner(a: Hex, b: Hex): boolean {
   return hexCornerKeys(b.q, b.r).some((v) => ca.has(v));
 }
 
+/** FSH-1 for the 5-6 player board: `count` frame tiles touching the coast, evenly spread by angle, none sharing a corner. Deterministic. */
+function bigFrame(hexes: Hex[], count: number): Hex[] {
+  const have = new Set(hexes.map((h) => h.id));
+  const out = new Map<string, Hex>();
+  for (const h of hexes) {
+    for (const [q, r] of hexNeighbors(h.q, h.r)) if (!have.has(hexId(q, r))) out.set(hexId(q, r), { id: hexId(q, r), q, r, terrain: 'sea', number: null });
+  }
+  const at = (h: Hex) => hexCenter(h.q, h.r);
+  const cx = hexes.reduce((a, h) => a + at(h)[0], 0) / hexes.length;
+  const cy = hexes.reduce((a, h) => a + at(h)[1], 0) / hexes.length;
+  const angle = (h: Hex) => Math.atan2(at(h)[1] - cy, at(h)[0] - cx);
+  const off = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  const picked: Hex[] = [];
+  for (let j = 0; j < count; j++) {
+    const want = -Math.PI + ((j + 0.5) * 2 * Math.PI) / count;
+    const best = [...out.values()]
+      .filter((h) => !picked.some((p) => sharesCorner(p, h)))
+      .sort((a, b) => off(angle(a), want) - off(angle(b), want) || (a.id < b.id ? -1 : 1))[0];
+    if (best) picked.push(best);
+  }
+  return picked;
+}
+
 export const fish: RulesModule = {
   id: 'fish',
   name: 'Fisherfolk',
@@ -58,7 +83,8 @@ export const fish: RulesModule = {
   options: { cap: { label: 'Most fish a player can keep (0 = no limit)', default: 0, min: 0, max: 30 } },
 
   // ---- setup (FSH-1 .. FSH-4) ----
-  board(board, { rng }) {
+  board(board, { rng, players }) {
+    const maxGrounds = players >= 5 ? 8 : 6;
     let hexes = board.hexes;
     let graph = { vertices: board.vertices, edges: board.edges };
     const given = board.ext?.fish?.grounds as string[] | undefined;
@@ -69,8 +95,14 @@ export const fish: RulesModule = {
       // Open Seas: sea tiles touching at least 2 coastal corners, no two adjacent, up to 6.
       const ok2 = shuffle(rng, hexes.filter((h) => h.terrain === 'sea' && coastalCorners(board, h) >= 2));
       const picked: Hex[] = [];
-      for (const h of ok2) if (picked.length < 6 && !picked.some((p) => sharesCorner(p, h))) picked.push(h);
+      for (const h of ok2) if (picked.length < maxGrounds && !picked.some((p) => sharesCorner(p, h))) picked.push(h);
       grounds = picked.length >= 4 ? picked.map((h) => h.id) : [];
+    } else if (hexes.length !== 19) {
+      // 5-6 player board (not a hexagon): sea tiles just outside the coast, spread around it.
+      const added = bigFrame(hexes, maxGrounds);
+      hexes = [...hexes, ...added];
+      graph = buildGraph(hexes);
+      grounds = added.map((h) => h.id);
     } else {
       // Standard board: one new frame tile per wedge, at distance 3 (not a corner of the frame).
       const dirs = hexNeighbors(0, 0);
@@ -92,7 +124,7 @@ export const fish: RulesModule = {
     let nums: number[] = [];
     const gh = () => grounds.map((id) => hexes.find((h) => h.id === id)!);
     for (let t = 0; t < 50; t++) {
-      nums = shuffle(rng, GROUND_NUMBERS).slice(0, grounds.length);
+      nums = shuffle(rng, grounds.length > GROUND_NUMBERS.length ? GROUND_NUMBERS_BIG : GROUND_NUMBERS).slice(0, grounds.length);
       const red = gh().filter((_, i) => nums[i] === 6 || nums[i] === 8);
       if (!red.some((a, i) => red.some((b, j) => i < j && sharesCorner(a, b)))) break;
     }

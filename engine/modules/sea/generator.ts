@@ -228,6 +228,8 @@ const SPECS: Record<number, Spec> = {
   2: { R: 3, land: 14, home: 6, islands: 2, golds: 1, deserts: 1, ports: 6, fog: 4 },
   3: { R: 4, land: 24, home: 10, islands: 3, golds: 2, deserts: 1, ports: 9, fog: 6 },
   4: { R: 5, land: 36, home: 14, islands: 4, golds: 3, deserts: 2, ports: 11, fog: 8 },
+  5: { R: 6, land: 44, home: 18, islands: 4, golds: 3, deserts: 2, ports: 13, fog: 10 },
+  6: { R: 6, land: 50, home: 20, islands: 5, golds: 4, deserts: 2, ports: 15, fog: 12 },
 };
 
 /** SCN-11: grow islands by random flood fill; no two islands touch. Returns tile id -> island index. */
