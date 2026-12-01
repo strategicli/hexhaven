@@ -56,12 +56,12 @@ export const wellsOf = (s: { board: { ext?: Record<string, any> } }): string[] =
 const NOT_WELL = new Set(['desert', 'gold', 'fog', 'lake', 'sea']);
 
 /** Does Keeps & Raiders protect the city on `v`? Reads its metropolis list without depending on it. */
-const immune = (state: GameState, v: string): boolean =>
+export const immune = (state: GameState, v: string): boolean =>
   state.ext.oil?.metros?.[v] !== undefined ||
   Object.values((state.ext.knights?.metro ?? {}) as Record<string, { vertex?: string } | null>).some((m) => m?.vertex === v);
 
 /** OIL-25: does this corner touch the sea? */
-const coastal = (state: GameState, v: string): boolean => {
+export const coastal = (state: GameState, v: string): boolean => {
   const hs = state.board.vertices[v].hexes;
   return hs.length < 3 || hs.some((h) => state.board.hexes.find((x) => x.id === h)?.terrain === 'sea');
 };
