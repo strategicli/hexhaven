@@ -6,6 +6,12 @@ import { opt } from '../api.ts';
 import { edgeHexes, homeLand, knownLand, seaOf, terrainAt } from './geometry.ts';
 
 export const MAX_SHIPS = 15;
+/** Ships each player may have, and what one costs (advanced rules; the constants above and below are the standard values). */
+export const shipLimit = (state: GameState): number => opt<number>(state, "sea", "maxShips");
+export const shipCost = (state: GameState): Record<string, number> => {
+  const c: Record<string, number> = { lumber: opt<number>(state, "sea", "shipLumber"), wool: opt<number>(state, "sea", "shipWool") };
+  return Object.fromEntries(Object.entries(c).filter(([, n]) => n > 0));
+};
 /** SEA-10: 1 lumber + 1 wool. */
 export const SHIP_COST = { lumber: 1, wool: 1 };
 

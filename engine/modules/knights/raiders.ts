@@ -5,7 +5,7 @@ import { RESOURCES } from '../../types.ts';
 import { pieceCount, limits } from '../../rules.ts';
 import { opt } from '../api.ts';
 import { CARDS } from './progress.ts';
-import { HIDDEN, PROGRESS_LIMIT, RAIDER_ATTACK_AT, TRACKS, activeStrength, citiesOf, ks, metroCorners, refreshLongestRoad, type Track } from './state.ts';
+import { HIDDEN, PROGRESS_LIMIT, raiderAt, TRACKS, activeStrength, citiesOf, ks, metroCorners, refreshLongestRoad, type Track } from './state.ts';
 
 export type Face = 'raider' | Track;
 /** KNT-41: 3 raider faces, one gate per track. */
@@ -104,7 +104,7 @@ export function rollEvents(state: GameState): GameEvent[] {
   const out: GameEvent[] = [{ type: 'knights.eventDie', face, red }];
   if (face === 'raider') {
     const position = k.raider + 1;
-    out.push(position >= RAIDER_ATTACK_AT ? attackEvent(state) : { type: 'knights.raiderStep', position });
+    out.push(position >= raiderAt(state) ? attackEvent(state) : { type: 'knights.raiderStep', position });
   } else {
     // KNT-46: roller first, then clockwise; level >= 1 and red die <= level + 1.
     const n = state.players.length;

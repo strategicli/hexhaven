@@ -11,8 +11,8 @@ import { randInt } from '../../rng.ts';
 import { FACES, anyDeck, applyAttack, checkProgressLimit, drawCard, insertPrompt, loseCity, raidable, rollEvents } from './raiders.ts';
 import { canPromote, knightReach, knightSpots, promotable, readyKnights, retreatSpots } from './pieces.ts';
 import {
-  ACTIVATE_COST, KNIGHT_COST, KNIGHTS_PER_LEVEL, knightCount, refreshLongestRoad,
-  COMMODITIES, MAX_WALLS, TERRAIN_COMMODITY, TRACKS, TRACK_COMMODITY, TRACK_NAME, ABILITY_NAME, WALL_COST,
+  activateCost, knightCost, wallCost, KNIGHTS_PER_LEVEL, knightCount, refreshLongestRoad,
+  COMMODITIES, MAX_WALLS, TERRAIN_COMMODITY, TRACKS, TRACK_COMMODITY, TRACK_NAME, ABILITY_NAME,
   HIDDEN, takeCard, citiesOf, hexById, ks, metroEligible, moduleVp, wallSpots, mine, dropPrompt as drop, sample, type KState, type Track,
 } from './state.ts';
 import { CHEAP_CITY, answerApply, answerDecide, cardsDescribe, cardsLegal, playApply, playDecide } from './cards.ts';
@@ -114,6 +114,23 @@ export const knights: RulesModule = {
     sleepyRobber: { label: 'Robber and pirate stay asleep until the first raider attack', default: true },
     autoRetreat: { label: 'A pushed-off knight moves back on its own (off: its owner picks the corner)', default: true },
     cityRemoved: { label: 'A city lost to raiders is removed outright when all 5 settlements are on the board (off: the city is spared)', default: true },
+    // Advanced rules (numbers). Standard values are the defaults.
+    'bank.paper': { label: 'Paper in the bank', default: 12, bigDefault: 18, min: 3, max: 99, adv: true, lock: true, group: 'Trade goods and points' },
+    'bank.cloth': { label: 'Cloth in the bank', default: 12, bigDefault: 18, min: 3, max: 99, adv: true, lock: true, group: 'Trade goods and points' },
+    'bank.coin': { label: 'Coin in the bank', default: 12, bigDefault: 18, min: 3, max: 99, adv: true, lock: true, group: 'Trade goods and points' },
+    metroVp: { label: 'Points for a metropolis', default: 2, min: 0, max: 9, adv: true, group: 'Trade goods and points' },
+    wallBonus: { label: 'Extra cards kept on a 7 per city wall', default: 2, min: 0, max: 9, adv: true, group: 'Trade goods and points' },
+    raiderAt: { label: 'Raider ship steps before an attack', default: 7, min: 3, max: 20, adv: true, group: 'Raiders and costs' },
+    knightWool: { label: 'Knight (and promotion): wool', default: 1, min: 0, max: 9, adv: true, group: 'Raiders and costs' },
+    knightOre: { label: 'Knight (and promotion): ore', default: 1, min: 0, max: 9, adv: true, group: 'Raiders and costs' },
+    activateGrain: { label: 'Waking a knight: grain', default: 1, min: 0, max: 9, adv: true, group: 'Raiders and costs' },
+    wallBrick: { label: 'City wall: brick', default: 2, min: 0, max: 9, adv: true, group: 'Raiders and costs' },
+    ...Object.fromEntries(
+      Object.entries(CARDS).map(([id, c]) => [
+        `deck.${id}`,
+        { label: c.name, default: c.count, ...(c.count >= 3 ? { bigDefault: c.count + 1 } : {}), min: 0, max: 9, adv: true, lock: true, group: `${TRACK_NAME[c.track]} progress cards` },
+      ]),
+    ),
   },
   rules: { victoryPoints: 13 },
   cards: { paper: 12, cloth: 12, coin: 12 },
@@ -121,7 +138,7 @@ export const knights: RulesModule = {
   // KNT-2: shuffle the three progress decks at board time.
   board(board, { rules, rng, players }) {
     const noAlchemy = rules.modules?.includes('eventDeck') ?? false;
-    const deckOrder = Object.fromEntries(TRACKS.map((t) => [t, shuffle(rng, deckList(t, noAlchemy, players >= 5))]));
+    const deckOrder = Object.fromEntries(TRACKS.map((t) => [t, shuffle(rng, deckList(t, noAlchemy, players >= 5, rules.options))]));
     return { ...board, ext: { ...board.ext, knights: { deckOrder } } };
   },
 
@@ -168,7 +185,7 @@ export const knights: RulesModule = {
         if (!free) {
           const bad = needFree(state, seat);
           if (bad) return fail(bad);
-          if (!canAfford(hand, WALL_COST)) return fail('A wall costs 2 brick');
+          if (!canAfford(hand, wallCost(state))) return fail("You can't afford a wall");
         }
         if (!wallSpots(state, seat).includes(c.vertex)) return fail('Walls go on your own cities, one each, up to 3');
         return ok({ type: 'knights.wallBuilt', seat, vertex: c.vertex, free });
@@ -189,7 +206,7 @@ export const knights: RulesModule = {
         if (!fp) {
           const bad = needFree(state, seat);
           if (bad) return fail(bad);
-          if (!canAfford(hand, costOf(state, seat, 'knights.knight', KNIGHT_COST))) return fail('A knight costs 1 wool + 1 ore');
+          if (!canAfford(hand, costOf(state, seat, 'knights.knight', knightCost(state)))) return fail("You can't afford a knight");
         }
         if (knightCount(state, seat, level) >= KNIGHTS_PER_LEVEL) return fail(`You already have ${KNIGHTS_PER_LEVEL} knights of that level`);
         if (!knightSpots(state, seat).includes(c.vertex)) return fail('Knights go on an empty corner next to your road');
@@ -200,7 +217,7 @@ export const knights: RulesModule = {
         if (!fp) {
           const bad = needFree(state, seat);
           if (bad) return fail(bad);
-          if (!canAfford(hand, costOf(state, seat, 'knights.promote', KNIGHT_COST))) return fail('Promoting costs 1 wool + 1 ore');
+          if (!canAfford(hand, costOf(state, seat, 'knights.promote', knightCost(state)))) return fail("You can't afford to promote");
         }
         if (!canPromote(state, seat, c.vertex)) {
           return fail(k.knights[c.vertex]?.level === 2 && k.levels[seat].politics < 3 ? 'Mighty knights need the fortress (Politics level 3)' : "You can't promote that knight");
@@ -210,7 +227,7 @@ export const knights: RulesModule = {
       case 'knights.activate': {
         const bad = needFree(state, seat);
         if (bad) return fail(bad);
-        if (!canAfford(hand, ACTIVATE_COST)) return fail('Waking a knight costs 1 grain');
+        if (!canAfford(hand, activateCost(state))) return fail("You can't afford to wake a knight");
         const kn = k.knights[c.vertex];
         if (!kn || kn.owner !== seat || kn.active) return fail('Pick one of your resting knights');
         return ok({ type: 'knights.knightActivated', seat, vertex: c.vertex });
@@ -287,7 +304,7 @@ export const knights: RulesModule = {
     switch (ev.type) {
       case 'knights.wallBuilt':
         k.walls[ev.vertex] = ev.seat;
-        if (!ev.free) pay(s, ev.seat, WALL_COST);
+        if (!ev.free) pay(s, ev.seat, wallCost(s));
         else drop(s, ev.seat, 'knights.engineer');
         break;
       case 'knights.progressPlayed':
@@ -311,18 +328,18 @@ export const knights: RulesModule = {
       }
       case 'knights.knightBuilt':
         k.knights[ev.vertex] = { owner: ev.seat, level: ev.level, active: false, fresh: true };
-        if (!ev.free) pay(s, ev.seat, costOf(s, ev.seat, 'knights.knight', KNIGHT_COST));
+        if (!ev.free) pay(s, ev.seat, costOf(s, ev.seat, 'knights.knight', knightCost(s)));
         else useFree(s, ev.seat, 'knights.freeKnight');
         refreshLongestRoad(s);
         break;
       case 'knights.knightPromoted':
         Object.assign(k.knights[ev.vertex], { level: ev.level, fresh: true });
-        if (!ev.free) pay(s, ev.seat, costOf(s, ev.seat, 'knights.promote', KNIGHT_COST));
+        if (!ev.free) pay(s, ev.seat, costOf(s, ev.seat, 'knights.promote', knightCost(s)));
         else useFree(s, ev.seat, 'knights.freePromote');
         break;
       case 'knights.knightActivated':
         Object.assign(k.knights[ev.vertex], { active: true, fresh: true });
-        pay(s, ev.seat, ACTIVATE_COST);
+        pay(s, ev.seat, activateCost(s));
         break;
       case 'knights.knightMoved':
       case 'knights.knightDisplaced': {
@@ -464,13 +481,13 @@ export const knights: RulesModule = {
     out.push(...cardsLegal(state, seat));
     if (needFree(state, seat)) return out;
     const hand = state.players[seat].hand;
-    if (canAfford(hand, WALL_COST)) for (const vertex of wallSpots(state, seat)) out.push({ type: 'knights.buildWall', vertex });
+    if (canAfford(hand, wallCost(state))) for (const vertex of wallSpots(state, seat)) out.push({ type: 'knights.buildWall', vertex });
     for (const track of TRACKS) if (!improveOk(state, seat, track)) out.push({ type: 'knights.improve', track });
-    if (canAfford(hand, costOf(state, seat, 'knights.knight', KNIGHT_COST)) && knightCount(state, seat, 1) < KNIGHTS_PER_LEVEL) {
+    if (canAfford(hand, costOf(state, seat, 'knights.knight', knightCost(state))) && knightCount(state, seat, 1) < KNIGHTS_PER_LEVEL) {
       for (const vertex of knightSpots(state, seat)) out.push({ type: 'knights.buildKnight', vertex });
     }
-    if (canAfford(hand, costOf(state, seat, 'knights.promote', KNIGHT_COST))) for (const vertex of promotable(state, seat)) out.push({ type: 'knights.promote', vertex });
-    if (canAfford(hand, ACTIVATE_COST)) for (const [vertex, kn] of Object.entries(k.knights)) if (kn.owner === seat && !kn.active) out.push({ type: 'knights.activate', vertex });
+    if (canAfford(hand, costOf(state, seat, 'knights.promote', knightCost(state)))) for (const vertex of promotable(state, seat)) out.push({ type: 'knights.promote', vertex });
+    if (canAfford(hand, activateCost(state))) for (const [vertex, kn] of Object.entries(k.knights)) if (kn.owner === seat && !kn.active) out.push({ type: 'knights.activate', vertex });
     const moves: Command[] = [];
     for (const from of readyKnights(state, seat)) {
       const r = knightReach(state, from);
@@ -580,7 +597,7 @@ export const knights: RulesModule = {
   },
 
   // KNT-14: +2 cards per city wall.
-  discardLimit: (state, seat, limit) => limit + 2 * Object.values(ks(state).walls).filter((o) => o === seat).length,
+  discardLimit: (state, seat, limit) => limit + opt<number>(state, "knights", "wallBonus") * Object.values(ks(state).walls).filter((o) => o === seat).length,
 
   // KNT-33: an opponent's knight is a barrier for roads, ships and the trade route.
   blocksVertex: (state, seat, v) => {
@@ -604,7 +621,7 @@ export const knights: RulesModule = {
       if (m && k.levels[m.seat][t] < 4) return `${t} metropolis held below level 4`;
     }
     const total = TRACKS.reduce((a, t) => a + k.decks[t].length, 0) + k.hands.flat().length + k.vpCards.flat().length;
-    const want = TRACKS.reduce((a, t) => a + deckList(t, isOn(state, 'eventDeck'), state.players.length >= 5).length, 0);
+    const want = TRACKS.reduce((a, t) => a + deckList(t, isOn(state, "eventDeck"), state.players.length >= 5, state.rules.options).length, 0);
     if (total !== want) return `progress cards not conserved (${total} != ${want})`;
     void CARDS;
     for (const p of state.players) for (const lvl of [1, 2, 3]) if (knightCount(state, p.seat, lvl) > KNIGHTS_PER_LEVEL) return `seat ${p.seat} has too many level ${lvl} knights`;

@@ -9,7 +9,7 @@ import { handTotal, legalRoadSpots, pieceCount, limits, refreshLongestRoad, robb
 import { shuffle } from '../../rng.ts';
 import { RESOURCES, type Command, type GameEvent, type GameState, type Hand, type Pending } from '../../types.ts';
 import { fail, isOn, myPending, needFree, ok, opt, type RulesModule } from '../api.ts';
-import { MAX_SHIPS, movable, moveTargets, shipCount, shipSpots } from '../sea/ships.ts';
+import { shipLimit, movable, moveTargets, shipCount, shipSpots } from '../sea/ships.ts';
 import { pirateVictims } from '../sea/index.ts';
 import type { Rng } from '../../rng.ts';
 
@@ -46,7 +46,7 @@ export function eligible(s: GameState, seat: number): boolean {
   if (!opt(s, 'helpers', 'onlyBehind')) return true;
   const mine = victoryPoints(s, seat);
   const best = Math.max(...s.players.filter((p) => p.seat !== seat).map((p) => victoryPoints(s, p.seat)));
-  return mine < 7 && mine - best <= 1;
+  return mine < opt<number>(s, "helpers", "vpLimit") && mine - best < opt<number>(s, "helpers", "lead");
 }
 
 /** Juno's reaction prompt: who moved which piece (robber, or the Open Seas pirate) onto `hex`. */
@@ -59,7 +59,7 @@ function junoHexes(state: GameState, g: Guard): string[] {
 }
 
 const roadOk = (state: GameState, seat: number) => pieceCount(state, seat).road < limits(state).road && legalRoadSpots(state, seat).length > 0;
-const shipOk = (state: GameState, seat: number) => isOn(state, 'sea') && shipCount(state, seat) < MAX_SHIPS && shipSpots(state, seat).length > 0;
+const shipOk = (state: GameState, seat: number) => isOn(state, 'sea') && shipCount(state, seat) < shipLimit(state) && shipSpots(state, seat).length > 0;
 
 const PIP_KINDS = new Set(['road', 'settlement', 'city', 'sea.ship', 'knights.knight', 'knights.promote']);
 const PIP_EVENTS = new Set(['roadBuilt', 'settlementBuilt', 'cityBuilt', 'sea.shipBuilt', 'knights.knightBuilt', 'knights.knightPromoted']);
@@ -135,8 +135,8 @@ function usable(state: GameState, seat: number, helper: string): string | null {
   return helper === 'hazel' ? null : needFree(state, seat);
 }
 
-const refill = (h: HelperState) => {
-  while (h.display.length < 3 && h.stack.length) h.display.push(h.stack.shift()!);
+const refill = (h: HelperState, size: number) => {
+  while (h.display.length < size && h.stack.length) h.display.push(h.stack.shift()!);
 };
 
 /** One random card of `hand`, weighted by count. */
@@ -215,7 +215,12 @@ export const helpers: RulesModule = {
   name: 'Helping Hands',
   blurb: 'Players who are behind get a helper card with a once-per-turn power.',
   group: 'catchup',
-  options: { onlyBehind: { label: 'Helpers work only for players under 7 points who are not 2 or more ahead (off: everyone can use them)', default: true } },
+  options: {
+    onlyBehind: { label: 'Helpers work only for players under 7 points who are not 2 or more ahead (off: everyone can use them)', default: true },
+    vpLimit: { label: "Helpers work only below this many points", default: 7, min: 2, max: 30, adv: true, group: "Helping Hands" },
+    lead: { label: "Helpers stop when you lead the best opponent by this many points", default: 2, min: 1, max: 9, adv: true, group: "Helping Hands" },
+    display: { label: "Helpers face up to swap for", default: 3, min: 0, max: 4, adv: true, lock: true, group: "Helping Hands" },
+  },
 
   board: (board, { rng }) => ({ ...board, ext: { ...board.ext, helpers: { order: shuffle(rng, HELPER_IDS) } } }), // HLP-1
 
@@ -240,7 +245,7 @@ export const helpers: RulesModule = {
     const h = hs(state);
     if (state.phase !== 'main' || h.dealt) return [];
     const n = state.players.length;
-    return [{ type: 'helpers.dealt', held: h.stack.slice(0, n), display: h.stack.slice(n, n + 3) } as GameEvent];
+    return [{ type: 'helpers.dealt', held: h.stack.slice(0, n), display: h.stack.slice(n, n + opt<number>(state, "helpers", "display")) } as GameEvent];
   },
 
   // Pip the Planner: the next build (road, house, city, ship, knight or promotion) costs 1 card
@@ -341,7 +346,7 @@ export const helpers: RulesModule = {
         if (e.give) h.stack.push(e.give as string);
         if (e.take) h.display = h.display.filter((x) => x !== e.take);
         h.held[seat] = (e.take as string | null) ?? null;
-        refill(h);
+        refill(h, opt<number>(s, "helpers", "display"));
         if (e.display) h.display = e.display as string[]; // a hidden view's stack is face down
         h.swapped = true;
         break;
@@ -448,7 +453,7 @@ export const helpers: RulesModule = {
       // The display refills from the face-down stack, so say what it becomes (a hidden view cannot look).
       const g = { ...h, stack: [...h.stack], display: h.display.filter((x) => x !== ev.take) };
       if (ev.give) g.stack.push(ev.give);
-      refill(g);
+      refill(g, opt<number>(state, "helpers", "display"));
       return { ...ev, display: g.display } as GameEvent;
     }
     return e;
@@ -459,7 +464,7 @@ export const helpers: RulesModule = {
     if (h.stack.includes('?')) return null; // a hidden view
     const all = [...h.stack, ...h.display, ...h.held.filter((x): x is string => x !== null)];
     if (all.length !== HELPER_IDS.length || new Set(all).size !== HELPER_IDS.length) return 'helper cards are not conserved';
-    if (h.dealt && h.display.length > 3) return 'display too big';
+    if (h.dealt && h.display.length > opt<number>(state, "helpers", "display")) return "display too big";;
     return null;
   },
 };

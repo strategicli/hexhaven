@@ -4,7 +4,7 @@
 // count and each player's reserve tokens live in state.ext.oil.
 
 import type { RulesModule } from '../api.ts';
-import { fail, needFree, ok } from '../api.ts';
+import { fail, needFree, ok, opt } from "../api.ts";
 import { hexNeighbors, hexId } from '../../board.ts';
 import { shuffle } from '../../rng.ts';
 import { pieceCount, limits } from '../../rules.ts';
@@ -22,6 +22,10 @@ export interface OilState {
 export const MAX_REFINES = 2;
 export const MAX_RESERVE = 3;
 export const DISASTER_AT = 6;
+// Advanced rules: the numbers in this game (the constants above are the standard values).
+export const disasterAt = (s: GameState): number => opt<number>(s, "oil", "disasterAt");
+export const maxRefines = (s: GameState): number => opt<number>(s, "oil", "maxRefines");
+export const maxReserve = (s: GameState): number => opt<number>(s, "oil", "maxReserve");
 
 export const oilState = (s: { ext: Record<string, any> }): OilState => s.ext.oil;
 export const wellsOf = (s: { board: { ext?: Record<string, any> } }): string[] => s.board.ext?.oil?.wells ?? [];
@@ -53,6 +57,12 @@ export const oil: RulesModule = {
   blurb: 'Oil to refine or lock away for points, but too much refining brings disasters.',
   group: 'addon',
   cards: { oil: 15 },
+  options: {
+    "bank.oil": { label: "Oil in the bank", default: 15, bigDefault: 23, min: 3, max: 99, adv: true, lock: true, group: "Oil" },
+    disasterAt: { label: "Pollution that floods a well", default: 6, min: 2, max: 20, adv: true, lock: true, group: "Oil" },
+    maxRefines: { label: "Refines per turn", default: 2, min: 1, max: 9, adv: true, group: "Oil" },
+    maxReserve: { label: "Reserve points a player may lock away", default: 3, min: 0, max: 20, adv: true, lock: true, group: "Oil" },
+  },
 
   // ---- setup (OIL-1) ----
   board(board, { rng, players }) {
@@ -110,7 +120,7 @@ export const oil: RulesModule = {
     // OIL-13: the flood rides in the same event, so no saved or undone log can stop between the two.
     const pollution = x.pollution + 1;
     let disaster: { hex: string | null; reduced: string[] } | undefined;
-    if (pollution >= DISASTER_AT) {
+    if (pollution >= disasterAt(state)) {
       const hits = wellsOf(state).filter((w) => floodable(state, w).length);
       const hex = hits.length ? hits[Math.floor(rng() * hits.length)] : null;
       disaster = { hex, reduced: hex ? floodable(state, hex) : [] };
@@ -160,14 +170,14 @@ export const oil: RulesModule = {
       case 'oil.refined': {
         const text = `${name(e.seat)} refined 1 oil into ${(e.resources as string[]).join(' + ')}`;
         const d = e.disaster as { hex: string | null; reduced: string[] } | undefined;
-        if (!d) return `${text} (pollution ${e.pollution} of ${DISASTER_AT})`;
+        if (!d) return `${text} (pollution ${e.pollution} of ${(before ? disasterAt(before) : DISASTER_AT)})`;
         const n = d.reduced.length;
         return d.hex === null
           ? `${text}. Pollution hit its limit, but no well had a city to flood`
           : `${text}. Pollution hit its limit: a well flooded and ${n} ${n === 1 ? 'city fell back to a settlement' : 'cities fell back to settlements'}`;
       }
       case 'oil.locked':
-        return `${name(e.seat)} locked away 2 oil for a point (${e.tokens} of ${MAX_RESERVE})`;
+        return `${name(e.seat)} locked away 2 oil for a point (${e.tokens} of ${(before ? maxReserve(before) : MAX_RESERVE)})`;
       default:
         return e.type;
     }
@@ -175,9 +185,9 @@ export const oil: RulesModule = {
 
   check(state) {
     const x = oilState(state);
-    if (x.pollution < 0 || x.pollution >= DISASTER_AT) return `pollution ${x.pollution}`;
-    if (x.refined < 0 || x.refined > MAX_REFINES) return `refined ${x.refined} times in a turn`;
-    if (x.reserve.some((r) => r < 0 || r > MAX_RESERVE)) return 'bad reserve count';
+    if (x.pollution < 0 || x.pollution >= disasterAt(state)) return `pollution ${x.pollution}`;
+    if (x.refined < 0 || x.refined > maxRefines(state)) return `refined ${x.refined} times in a turn`;
+    if (x.reserve.some((r) => r < 0 || r > maxReserve(state))) return 'bad reserve count';
     return null;
   },
 };
@@ -190,10 +200,10 @@ function problem(state: GameState, seat: number, c: Command): string | null {
   const hand = state.players[seat].hand;
   if (c.type === 'oil.lock') {
     if (hand.oil < 2) return 'Locking away needs 2 oil';
-    return x.reserve[seat] >= MAX_RESERVE ? 'You already have 3 reserve tokens' : null;
+    return x.reserve[seat] >= maxReserve(state) ? `You already have ${maxReserve(state)} reserve tokens` : null;
   }
   if (c.type !== 'oil.refine') return 'Unknown oil command';
-  if (x.refined >= MAX_REFINES) return 'You can refine only twice a turn';
+  if (x.refined >= maxRefines(state)) return `You can refine only ${maxRefines(state) === 2 ? "twice" : maxRefines(state) + " times"} a turn`;
   if (hand.oil < 1) return 'Refining needs 1 oil';
   const pick = (c as ModCommand).resources as unknown;
   if (!Array.isArray(pick) || pick.length !== 2 || !pick.every((r) => (RESOURCES as readonly unknown[]).includes(r))) return 'Choose 2 resources';

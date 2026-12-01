@@ -9,13 +9,16 @@
 // so a winner always has at least one side.
 
 import type { RulesModule } from '../api.ts';
-import { dropPending, fail, myPending, ok } from '../api.ts';
+import { dropPending, fail, myPending, ok, opt } from '../api.ts';
 import { hexCornerKeys } from '../../board.ts';
 import { canAfford, refreshLongestRoad as refreshLongest } from '../../rules.ts';
 import type { Board, Command, GameEvent, GameState, Hand } from '../../types.ts';
 
 export const CAMELS = 22;
 export const MAX_CAMEL_VP = 3;
+/** The numbers in this game (advanced rules; the constants are the standard values). */
+export const camelLimit = (s: GameState): number => opt<number>(s, "caravan", "camels");
+export const camelVpCap = (s: GameState): number => opt<number>(s, "caravan", "maxVp");
 const NOT_LAND = new Set(['sea', 'fog', 'lake']);
 
 export interface Trail {
@@ -69,7 +72,7 @@ export function camelSides(state: GameState, i: number): string[] {
 /** Trails that can still grow (and so may be voted for). Empty when the supply is gone. */
 export function openTrails(state: GameState): number[] {
   const c = cv(state);
-  if (camelEdges(state).length >= CAMELS) return [];
+  if (camelEdges(state).length >= camelLimit(state)) return [];
   return c.trails.map((_, i) => i).filter((i) => camelSides(state, i).length > 0);
 }
 
@@ -112,6 +115,10 @@ export const caravan: RulesModule = {
   name: 'Desert Caravans',
   blurb: 'Vote to stretch a camel trail. Homes beside it score more.',
   group: 'addon',
+  options: {
+    camels: { label: 'Camels in the supply', default: 22, min: 3, max: 60, adv: true, lock: true, group: 'Caravans' },
+    maxVp: { label: 'Most points a player can earn from camels', default: 3, min: 0, max: 20, adv: true, group: 'Caravans' },
+  },
 
   board(board) {
     if (board.ext?.caravan?.oasis) return board;
@@ -277,13 +284,13 @@ export const caravan: RulesModule = {
     const ends = new Set(camelEdges(state).flatMap((e) => state.board.edges[e].vertices));
     let n = 0;
     for (const [v, b] of Object.entries(state.buildings)) if (b.owner === seat && ends.has(v)) n++;
-    return Math.min(MAX_CAMEL_VP, n);
+    return Math.min(camelVpCap(state), n);
   },
 
   check(state) {
     const c = cv(state);
     const all = c.trails.flatMap((t) => t.edges);
-    if (all.length > CAMELS) return 'more than 22 camels';
+    if (all.length > camelLimit(state)) return `more than ${camelLimit(state)} camels`;;
     if (new Set(all).size !== all.length) return 'two camels on one side';
     for (const t of c.trails) if (t.path.length !== t.edges.length + 1) return 'trail path and sides disagree';
     return null;

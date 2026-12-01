@@ -1,7 +1,7 @@
 // UI for Fisherfolk (fish). API: web/src/modules/api.ts. Rules: docs/EXPANSIONS.md "Fisherfolk".
 
 import { victoryTarget, type GameState, type ModCommand } from '../../../engine/index.ts';
-import { FISH_COST, type FishOption, type FishState } from '../../../engine/modules/fish/index.ts';
+import { fishCost, type FishOption, type FishState } from '../../../engine/modules/fish/index.ts';
 import { Err, ICON, LABEL, useRun } from '../util.tsx';
 import type { BoardLayerProps, ViewProps, WebModule } from './api.ts';
 
@@ -66,13 +66,13 @@ function Panel({ state, me, legal, send, nameOf }: ViewProps) {
         const cmds = spends(key);
         return (
           <div key={key} data-testid={`fish-opt-${key}`}>
-            <p class="small">{name} ({FISH_COST[key]} fish)</p>
+            <p class="small">{name} ({fishCost(state, key)} fish)</p>
             {cmds.length ? (
               <div class="chips">
                 {cmds.map((c, i) => <button key={i} class="chip" onClick={() => run(() => send(c))}>{label(key, mod(c))}</button>)}
               </div>
             ) : (
-              <p class="small">{x.fish[me] < FISH_COST[key] ? `Needs ${FISH_COST[key]} fish.` : 'Not possible right now.'}</p>
+              <p class="small">{x.fish[me] < fishCost(state, key) ? `Needs ${fishCost(state, key)} fish.` : 'Not possible right now.'}</p>
             )}
           </div>
         );

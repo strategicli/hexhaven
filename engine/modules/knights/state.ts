@@ -2,7 +2,8 @@
 // Rules: docs/EXPANSIONS.md "Keeps & Raiders" (rule ids KNT-*).
 
 import type { GameState, Hex, ModPending } from '../../types.ts';
-import { activeModules } from '../index.ts';
+import { activeModules } from "../index.ts";
+import { opt } from "../api.ts";
 import { longestRoadLength } from '../../rules.ts';
 
 /** Stand-in for a progress card the viewer may not see (hands and decks in a per-seat view). */
@@ -31,6 +32,14 @@ export const MAX_WALLS = 3;
 export const KNIGHTS_PER_LEVEL = 2;
 export const PROGRESS_LIMIT = 4;
 export const RAIDER_ATTACK_AT = 7;
+
+// Advanced rules: what these cost and count in this game (the constants above are the standard values).
+const price = (state: GameState, o: [string, string][]): Record<string, number> => Object.fromEntries(o.map(([r, k]) => [r, opt<number>(state, "knights", k)]).filter(([, n]) => (n as number) > 0));
+export const knightCost = (s: GameState) => price(s, [["wool", "knightWool"], ["ore", "knightOre"]]);
+export const activateCost = (s: GameState) => price(s, [["grain", "activateGrain"]]);
+export const wallCost = (s: GameState) => price(s, [["brick", "wallBrick"]]);
+export const raiderAt = (s: GameState): number => opt<number>(s, "knights", "raiderAt");
+export const metroVp = (s: GameState): number => opt<number>(s, "knights", "metroVp");
 
 export interface Knight {
   owner: number;
@@ -119,7 +128,7 @@ export function knightCount(state: GameState, seat: number, level: number): numb
 /** Public points from this module (metropolis, merchant, defender, VP cards). */
 export function moduleVp(state: GameState, seat: number): number {
   const k = ks(state);
-  let vp = 2 * TRACKS.filter((t) => k.metro[t]?.seat === seat).length;
+  let vp = metroVp(state) * TRACKS.filter((t) => k.metro[t]?.seat === seat).length;
   if (k.merchant?.seat === seat) vp += 1;
   vp += k.defender[seat] + k.vpCards[seat].length;
   return vp;

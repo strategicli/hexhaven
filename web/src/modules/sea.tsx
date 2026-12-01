@@ -5,7 +5,7 @@
 import { useState } from 'preact/hooks';
 import { RESOURCES, type GameState, type ModPending, type Resource } from '../../../engine/index.ts';
 import { islandsOf, seaOf } from '../../../engine/modules/sea/geometry.ts';
-import { MAX_SHIPS, SHIP_COST, setupShipSpots, shipCount } from '../../../engine/modules/sea/ships.ts';
+import { shipCost, shipLimit, setupShipSpots, shipCount } from '../../../engine/modules/sea/ships.ts';
 import { Icon } from '../icons.tsx';
 import { Err, ICON, LABEL, RES_COLOR, useRun } from '../util.tsx';
 import type { BoardLayerProps, ViewProps, WebModule } from './api.ts';
@@ -138,7 +138,7 @@ function SeaHand({ state, me, legal, send }: ViewProps) {
           <span class="muted"> then tap a glowing spot</span>
         </div>
       )}
-      {(used > 0 || state.phase === 'main') && <span title="Ships you can still build">Ships left: {MAX_SHIPS - used}</span>}
+      {(used > 0 || state.phase === 'main') && <span title="Ships you can still build">Ships left: {shipLimit(state) - used}</span>}
       <Err text={err} />
     </div>
   );
@@ -166,8 +166,8 @@ export const sea: WebModule = {
   },
   svgDefs: SeaDefs,
   boardOver: SeaOver,
-  buildItems: () => [
-    { key: 'sea.ship', label: 'Ship', icon: 'path', cost: SHIP_COST, commands: ['sea.buildShip'] },
+  buildItems: (state) => [
+    { key: 'sea.ship', label: 'Ship', icon: 'path', cost: shipCost(state), commands: ['sea.buildShip'] },
     { key: 'sea.move', label: 'Move ship', icon: 'swap', commands: ['sea.moveShip'] },
   ],
   handExtra: SeaHand,

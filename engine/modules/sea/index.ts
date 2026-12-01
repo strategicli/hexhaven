@@ -13,7 +13,7 @@ import { RESOURCES, TERRAIN_RESOURCE, type Board, type Command, type GameEvent, 
 import { dropPending, fail, myPending, needFree, ok, opt, type RulesModule } from '../api.ts';
 import { generateIslandMap, portsToBoard, type SeaPlan } from './generator.ts';
 import { cfgOf, edgeHexes, homeIslandIndexes, isLandTerrain, islandsOf, knownLand, seaOf, terrainAt, type SeaCfg, type SeaState } from './geometry.ts';
-import { MAX_SHIPS, SHIP_COST, moveTargets, movable, onHomeIsland, setupRoadSpots, setupShipSpots, shipConnects, shipCount, shipSide, shipSpots } from './ships.ts';
+import { shipCost, shipLimit, moveTargets, movable, onHomeIsland, setupRoadSpots, setupShipSpots, shipConnects, shipCount, shipSide, shipSpots } from './ships.ts';
 
 const str = (x: unknown) => (typeof x === 'string' ? x : '');
 const bankTotal = (state: GameState) => RESOURCES.reduce((a, r) => a + state.bank[r], 0);
@@ -109,6 +109,10 @@ export const sea: RulesModule = {
     fog: { label: 'Hidden tiles: some sea tiles are face down until a ship or road reaches them', default: false },
     setupShip: { label: 'Your second starting road may be a ship', default: true },
     setupGold: { label: 'Gold found under fog during setup gives a resource pick', default: false },
+    shipLumber: { label: "Ship: lumber", default: 1, min: 0, max: 9, adv: true, group: "Open Seas" },
+    shipWool: { label: "Ship: wool", default: 1, min: 0, max: 9, adv: true, group: "Open Seas" },
+    maxShips: { label: "Ships per player", default: 15, min: 1, max: 60, adv: true, group: "Open Seas" },
+    islandBonus: { label: "Points for discovering a new island", default: 1, min: 0, max: 5, adv: true, group: "Open Seas" },
   },
 
   board(board, { rules, rng, players }) {
@@ -180,8 +184,8 @@ export const sea: RulesModule = {
         const prompt = freeRoadPrompt(state, seat);
         const bad = prompt ? null : needFree(state, seat);
         if (bad) return fail(bad);
-        if (!prompt && !canAfford(state.players[seat].hand, costOf(state, seat, 'sea.ship', SHIP_COST))) return fail("You can't afford a ship");
-        if (shipCount(state, seat) >= MAX_SHIPS) return fail('No ships left');
+        if (!prompt && !canAfford(state.players[seat].hand, costOf(state, seat, 'sea.ship', shipCost(state)))) return fail("You can't afford a ship");
+        if (shipCount(state, seat) >= shipLimit(state)) return fail('No ships left');
         if (!shipSide(state, edge)) return fail("You can't put a ship there");
         if (!shipConnects(state, seat, edge)) return fail('A ship must join your ships or a home of yours on the coast');
         return ok({ type: 'sea.shipBuilt', seat, edge, free: prompt });
@@ -233,7 +237,7 @@ export const sea: RulesModule = {
       case 'sea.shipBuilt': {
         const seat = e.seat as number;
         sea.ships[e.edge as string] = seat;
-        if (!e.free) pay(s, seat, costOf(s, seat, 'sea.ship', SHIP_COST));
+        if (!e.free) pay(s, seat, costOf(s, seat, "sea.ship", shipCost(s)));
         if (s.setup) advanceSetup(s); // the second setup road may be a ship
         else {
           sea.built.push(e.edge as string);
@@ -318,11 +322,11 @@ export const sea: RulesModule = {
       return out;
     }
     if (freeRoadPrompt(state, seat)) {
-      if (shipCount(state, seat) < MAX_SHIPS) for (const edge of shipSpots(state, seat)) out.push({ type: 'sea.buildShip', edge });
+      if (shipCount(state, seat) < shipLimit(state)) for (const edge of shipSpots(state, seat)) out.push({ type: 'sea.buildShip', edge });
       return out;
     }
     if (needFree(state, seat)) return out;
-    if (canAfford(state.players[seat].hand, costOf(state, seat, 'sea.ship', SHIP_COST)) && shipCount(state, seat) < MAX_SHIPS) {
+    if (canAfford(state.players[seat].hand, costOf(state, seat, 'sea.ship', shipCost(state))) && shipCount(state, seat) < shipLimit(state)) {
       for (const edge of shipSpots(state, seat)) out.push({ type: 'sea.buildShip', edge });
     }
     // Ship moves: every valid pair, thinned to 20 (the sim only needs a spread).
@@ -370,7 +374,7 @@ export const sea: RulesModule = {
     for (const e of events as Record<string, any>[]) {
       if (e.type !== 'settlementBuilt' || e.free) continue;
       const island = claimableIsland(state, e.vertex as string);
-      if (island) out.push({ type: 'sea.islandClaimed', seat: e.seat, island, vp: cfg.islandBonus });
+      if (island) out.push({ type: 'sea.islandClaimed', seat: e.seat, island, vp: (state.rules.options?.["sea.islandBonus"] as number | undefined) ?? cfg.islandBonus });
     }
     // SEA-31..34: pieces placed or moved next to fog turn those tiles over, lowest id first.
     if (cfg.fog) {
@@ -445,7 +449,7 @@ export const sea: RulesModule = {
     const counts: Record<number, number> = {};
     for (const [e, owner] of Object.entries(sea.ships)) {
       counts[owner] = (counts[owner] ?? 0) + 1;
-      if (counts[owner] > MAX_SHIPS) return `seat ${owner} has more than ${MAX_SHIPS} ships`;
+      if (counts[owner] > shipLimit(state)) return `seat ${owner} has more than ${shipLimit(state)} ships`;
       if (!state.board.edges[e]) return `ship on a missing side ${e}`;
       if (!edgeHexes(state.board, e).some((h) => terrainAt(state.board, h) === 'sea')) return `ship on ${e} touches no sea`;
       if (state.roads[e] !== undefined) return `road and ship share ${e}`;

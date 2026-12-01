@@ -2,7 +2,7 @@
 
 import { useState } from 'preact/hooks';
 import { RESOURCES, type GameState, type ModCommand } from '../../../engine/index.ts';
-import { DISASTER_AT, MAX_RESERVE, type OilState } from '../../../engine/modules/oil/index.ts';
+import { disasterAt, maxReserve, type OilState } from '../../../engine/modules/oil/index.ts';
 import { Err, ICON, LABEL, useRun } from '../util.tsx';
 import type { BoardLayerProps, ViewProps, WebModule } from './api.ts';
 
@@ -25,8 +25,8 @@ function Wells({ state, center, size }: BoardLayerProps) {
 const Pollution = ({ state }: { state: GameState }) => {
   const p = ox(state).pollution;
   return (
-    <span title={`Pollution ${p} of ${DISASTER_AT}: at ${DISASTER_AT} a well floods`} data-testid="oil-pollution">
-      ☣️ Pollution {'●'.repeat(p)}{'○'.repeat(DISASTER_AT - p)}
+    <span title={`Pollution ${p} of ${disasterAt(state)}: at ${disasterAt(state)} a well floods`} data-testid="oil-pollution">
+      ☣️ Pollution {'●'.repeat(p)}{'○'.repeat(disasterAt(state) - p)}
     </span>
   );
 };
@@ -63,7 +63,7 @@ function Panel({ state, me, legal, send }: ViewProps) {
         <button class="chip good" data-testid="oil-refine" disabled={!refine} onClick={() => run(async () => { await send(refine!); setPick([]); })}>Refine</button>
         <button class="chip" disabled={!pick.length} onClick={() => setPick([])}>Clear</button>
       </div>
-      <p class="small">Lock away 2 oil for 1 permanent point ({x.reserve[me]} of {MAX_RESERVE} used).</p>
+      <p class="small">Lock away 2 oil for 1 permanent point ({x.reserve[me]} of {maxReserve(state)} used).</p>
       <div class="chips">
         <button class="chip good" data-testid="oil-lock" disabled={!lock} onClick={() => run(() => send(lock!))}>Lock away</button>
       </div>

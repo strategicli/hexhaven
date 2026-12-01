@@ -20,14 +20,14 @@ export function harborPoints(state: GameState): number[] {
 }
 
 /** Who should hold the title (HBR-11 to HBR-13). Ties among rivals leave it unheld (or, with `keepOnTie`, with the holder); ties with the holder keep it. */
-export function rightHolder(pts: number[], holder: number | null, keepOnTie = false): number | null {
+export function rightHolder(pts: number[], holder: number | null, keepOnTie = false, minPoints = MIN_POINTS): number | null {
   const best = (from: number[]) => {
     const max = Math.max(...from.map((s) => pts[s]));
     const top = from.filter((s) => pts[s] === max);
-    return max >= MIN_POINTS && top.length === 1 ? top[0] : null;
+    return max >= minPoints && top.length === 1 ? top[0] : null;
   };
   const seats = pts.map((_, i) => i);
-  if (holder !== null && pts[holder] >= MIN_POINTS) {
+  if (holder !== null && pts[holder] >= minPoints) {
     const rivals = seats.filter((s) => pts[s] > pts[holder]);
     return rivals.length ? (best(rivals) ?? (keepOnTie ? holder : null)) : holder;
   }
@@ -39,7 +39,11 @@ export const harbor: RulesModule = {
   name: 'Harbor Master',
   blurb: '2 points for the player with the most homes on harbors.',
   group: 'addon',
-  options: { tieUnheld: { label: 'If two players tie for most harbor points above the holder, nobody holds the title (off: the holder keeps it)', default: true } },
+  options: {
+    tieUnheld: { label: "If two players tie for most harbor points above the holder, nobody holds the title (off: the holder keeps it)", default: true },
+    masterVp: { label: "Points for the Harbor Master", default: 2, min: 0, max: 9, adv: true, group: "Harbor Master" },
+    minPoints: { label: "Harbor points needed to hold the title", default: 3, min: 1, max: 30, adv: true, group: "Harbor Master" },
+  },
 
   init(s) {
     s.ext.harbor = { holder: null };
@@ -52,7 +56,7 @@ export const harbor: RulesModule = {
   // HBR-14: recompute after any command, whatever moved a home.
   afterCommand(state) {
     const pts = harborPoints(state);
-    const holder = rightHolder(pts, state.ext.harbor.holder, !opt(state, 'harbor', 'tieUnheld'));
+    const holder = rightHolder(pts, state.ext.harbor.holder, !opt(state, "harbor", "tieUnheld"), opt<number>(state, "harbor", "minPoints"));
     return holder === state.ext.harbor.holder ? [] : [{ type: 'harbor.master', seat: holder, points: holder === null ? 0 : pts[holder] }];
   },
 
@@ -63,7 +67,7 @@ export const harbor: RulesModule = {
   },
 
   vp(state, seat) {
-    return state.ext.harbor.holder === seat ? MASTER_VP : 0;
+    return state.ext.harbor.holder === seat ? opt<number>(state, "harbor", "masterVp") : 0;
   },
 
   check(state) {

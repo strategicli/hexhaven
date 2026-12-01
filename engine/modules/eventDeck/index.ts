@@ -16,6 +16,17 @@ import { bankResources, pickApply, pickDecide, pickLegal } from '../consolation/
 
 /** Cards are numbers 0..35 (cheap to copy on every event): code = (white - 1) * 6 + (red - 1). */
 const CODES = Array.from({ length: 36 }, (_, i) => i);
+/** The deck for this game: how many cards show each total (advanced rules, "eventDeck.count.N"; standard 1,2,3,4,5,6,5,4,3,2,1). Extra copies cycle through that total's dice pairs. */
+export function deckCodes(options?: Record<string, boolean | number>): number[] {
+  if (!options || !Object.keys(options).some((k) => k.startsWith("eventDeck.count."))) return CODES;
+  const out: number[] = [];
+  for (let t = 2; t <= 12; t++) {
+    const pairs = CODES.filter((c) => cardOf(c)[0] + cardOf(c)[1] === t);
+    const n = options[`eventDeck.count.${t}`];
+    for (let i = 0; i < (typeof n === "number" ? n : pairs.length); i++) out.push(pairs[i % pairs.length]);
+  }
+  return out.length ? out : CODES;
+}
 export const cardOf = (code: number): [number, number] => [Math.floor(code / 6) + 1, (code % 6) + 1];
 
 /** The ten cards with an event, by "white,red". */
@@ -102,11 +113,14 @@ export const eventDeck: RulesModule = {
   name: 'Fortune Deck',
   blurb: 'A 36-card deck replaces the dice, so rolls even out. Some cards bring events.',
   group: 'addon',
+  options: Object.fromEntries(
+    Array.from({ length: 11 }, (_, i) => i + 2).map((t) => [`count.${t}`, { label: `Cards showing a ${t}`, default: 6 - Math.abs(7 - t), min: 0, max: 20, adv: true, lock: true, group: 'Fortune Deck' }]),
+  ),
 
-  board: (board, { rng }) => ({ ...board, ext: { ...board.ext, eventDeck: { order: shuffle(rng, CODES) } } }), // FOR-1
+  board: (board, { rng, rules }) => ({ ...board, ext: { ...board.ext, eventDeck: { order: shuffle(rng, deckCodes(rules.options)) } } }), // FOR-1
 
   init(s) {
-    s.ext.eventDeck = { order: [...(s.board.ext?.eventDeck?.order ?? CODES)], idx: 0, last: null, tremor: false, market: false } satisfies Deck;
+    s.ext.eventDeck = { order: [...(s.board.ext?.eventDeck?.order ?? deckCodes(s.rules.options))], idx: 0, last: null, tremor: false, market: false } satisfies Deck;
   },
 
   // FOR-10..12
@@ -115,7 +129,7 @@ export const eventDeck: RulesModule = {
     const d = deck(state);
     let { order, idx } = d;
     const reshuffled = order.length - idx <= 5;
-    if (reshuffled) [order, idx] = [shuffle(rng, CODES), 0];
+    if (reshuffled) [order, idx] = [shuffle(rng, deckCodes(state.rules.options)), 0];
     const [w, r] = cardOf(order[idx]);
     return { ...dice, white: [w, r], total: w + r, extra: { ...dice.extra, eventDeck: { w, r, ...(reshuffled ? { order } : {}) } } };
   },
@@ -247,8 +261,9 @@ export const eventDeck: RulesModule = {
 
   check(state) {
     const d = deck(state);
-    if (d.order.length !== 36 || new Set(d.order).size !== 36) return 'deck is not 36 distinct cards';
-    if (d.idx < 0 || d.idx > 36) return 'bad deck position';
+    const want = deckCodes(state.rules.options);
+    if (d.order.length !== want.length || [...d.order].sort().join() !== [...want].sort().join()) return "deck does not match the configured cards";
+    if (d.idx < 0 || d.idx > d.order.length) return 'bad deck position';
     return null;
   },
 };

@@ -4,7 +4,7 @@
 
 import { useState } from 'preact/hooks';
 import type { GameState, ModPending } from '../../../engine/index.ts';
-import { CAMELS, MAX_CAMEL_VP, camelEdges, openTrails, oasisOf, type CaravanState } from '../../../engine/modules/caravan/index.ts';
+import { camelLimit, camelVpCap, camelEdges, openTrails, oasisOf, type CaravanState } from '../../../engine/modules/caravan/index.ts';
 import { Icon } from '../icons.tsx';
 import { Err, ICON, useRun } from '../util.tsx';
 import type { BoardLayerProps, ViewProps, WebModule } from './api.ts';
@@ -135,7 +135,7 @@ export const caravan: WebModule = {
     return (
       <div class="box" data-testid="caravan-panel">
         <h3><Icon name="path" /> Desert Caravans</h3>
-        <p class="small">{placed} of {CAMELS} camels placed. Each of your homes on a camel side scores 1 point (at most {MAX_CAMEL_VP}).</p>
+        <p class="small">{placed} of {camelLimit(state)} camels placed. Each of your homes on a camel side scores 1 point (at most {camelVpCap(state)}).</p>
         <div class="chips">
           {cv(state).trails.map((t, i) => <span key={i} class="chip static"><Dot i={i} />Trail {i + 1}: {t.edges.length} camel{t.edges.length === 1 ? '' : 's'}</span>)}
         </div>
@@ -144,7 +144,7 @@ export const caravan: WebModule = {
   },
   playerBadges({ state, seat }) {
     const ends = new Set(camelEdges(state).flatMap((e) => state.board.edges[e].vertices));
-    const n = Math.min(MAX_CAMEL_VP, Object.entries(state.buildings).filter(([v, b]) => b.owner === seat && ends.has(v)).length);
+    const n = Math.min(camelVpCap(state), Object.entries(state.buildings).filter(([v, b]) => b.owner === seat && ends.has(v)).length);
     return n > 0 ? <span class="badge" data-testid={`camel-vp-${seat}`} title="Homes beside camels">Camels +{n}</span> : null;
   },
 };

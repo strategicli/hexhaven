@@ -4,7 +4,7 @@
 import { useState } from 'preact/hooks';
 import { RESOURCES, type Command, type GameState, type ModPending } from '../../../engine/index.ts';
 import { CARDS } from '../../../engine/modules/knights/progress.ts';
-import { TRACKS, TRACK_COMMODITY, TRACK_NAME, ks, type KState, type Track } from '../../../engine/modules/knights/state.ts';
+import { TRACKS, TRACK_COMMODITY, TRACK_NAME, ks, raiderAt, type KState, type Track } from '../../../engine/modules/knights/state.ts';
 import { Icon } from '../icons.tsx';
 import { Err, ICON, LABEL, useRun } from '../util.tsx';
 import type { BoardLayerProps, BuildItem, ViewProps, WebModule } from './api.ts';
@@ -105,9 +105,9 @@ function RaiderTrack({ state }: { state: GameState }) {
   return (
     <div class="knights-raid" data-testid="knights-raiders">
       <div class="knights-steps">
-        {Array.from({ length: 7 }, (_, i) => <span key={i} class={`knights-step ${i < st.raider ? 'on' : ''}`}>{i === 6 ? '🏰' : i < st.raider ? '⛵' : ''}</span>)}
+        {Array.from({ length: raiderAt(state) }, (_, i) => <span key={i} class={`knights-step ${i < st.raider ? 'on' : ''}`}>{i === raiderAt(state) - 1 ? '🏰' : i < st.raider ? '⛵' : ''}</span>)}
       </div>
-      <p class="small">Raiders: {st.raider} of 7. Attack strength {cities} (cities), defense {defense} (awake knights). {st.robberActive ? 'The robber is awake.' : 'The robber sleeps until the first attack.'}</p>
+      <p class="small">Raiders: {st.raider} of {raiderAt(state)}. Attack strength {cities} (cities), defense {defense} (awake knights). {st.robberActive ? 'The robber is awake.' : 'The robber sleeps until the first attack.'}</p>
     </div>
   );
 }
@@ -198,7 +198,7 @@ function HandExtra({ state, me }: ViewProps) {
   return (
     <p class="small hand-meta" data-testid="knights-hand">
       <span><Icon name="cards" size={14} /> Progress {st.hands[me].length}/4</span>
-      <span>⛵ Raiders {st.raider}/7</span>
+      <span>⛵ Raiders {st.raider}/{raiderAt(state)}</span>
     </p>
   );
 }

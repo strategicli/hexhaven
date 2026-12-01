@@ -13,7 +13,10 @@ export const charity: RulesModule = {
   name: 'Underdog Coin',
   blurb: 'On a 7 or a roll nobody gains from, the last-place player gets a gold coin or a free resource.',
   group: 'catchup',
-  options: { tieNothing: { label: 'When everyone is tied for fewest points, nobody gets the coin (off: everyone does)', default: true } },
+  options: {
+    tieNothing: { label: 'When everyone is tied for fewest points, nobody gets the coin (off: everyone does)', default: true },
+    coins: { label: "Gold coins the underdog receives", default: 1, min: 1, max: 9, adv: true, group: "Underdog Coin" },
+  },
 
   init(s) {
     s.ext.charity = { total: 0, got: {} };
@@ -52,7 +55,7 @@ export const charity: RulesModule = {
   apply(s, e) {
     if (e.type === 'charity.granted') {
       for (const seat of e.seats as number[]) {
-        if (e.reward === 'coin') addCoins(s, seat, 1);
+        if (e.reward === 'coin') addCoins(s, seat, opt<number>(s, "charity", "coins"));
         else s.pending.push({ kind: 'charity.pick', seat });
       }
     } else if (e.type === 'charity.picked') pickApply(s, 'charity', e.seat as number, e.resource as string | null);

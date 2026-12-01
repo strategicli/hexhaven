@@ -9,7 +9,7 @@ import { buildGraph, hexCenter, hexCornerKeys, hexId, hexNeighbors } from '../..
 import { shuffle, type Rng } from '../../rng.ts';
 import { handTotal, legalRoadSpots, pieceCount, limits, victoryPoints } from '../../rules.ts';
 import { DEV_CARDS, RESOURCES } from '../../types.ts';
-import type { Board, Command, GameEvent, GameState, Hex, ModCommand, Pending, Resource } from '../../types.ts';
+import type { Board, Command, GameEvent, GameState, HouseRules, Hex, ModCommand, Pending, Resource } from '../../types.ts';
 
 export type Token = 1 | 2 | 3 | 'boot';
 
@@ -34,8 +34,13 @@ export const LAKE_NUMBERS = [2, 3, 11, 12];
 /** Fish cost of each reward (FSH-16). */
 export const FISH_COST = { robber: 2, steal: 3, bank: 4, road: 5, devcard: 7 } as const;
 export type FishOption = keyof typeof FISH_COST;
+/** Fish cost of a reward in this game (advanced rules; FISH_COST holds the standard values). */
+export const fishCost = (s: { rules: HouseRules }, option: FishOption): number => opt<number>(s, "fish", `cost.${option}`);
 
-const BAG: Token[] = [...Array<Token>(11).fill(1), ...Array<Token>(10).fill(2), ...Array<Token>(8).fill(3), 'boot'];
+const bagOf = (rules: HouseRules): Token[] => {
+  const n = (k: string, d: number) => (rules.options?.[`fish.${k}`] as number | undefined) ?? d;
+  return [...Array<Token>(n("bag1", 11)).fill(1), ...Array<Token>(n("bag2", 10)).fill(2), ...Array<Token>(n("bag3", 8)).fill(3), "boot"];
+};
 
 export const fishState = (s: { ext: Record<string, any> }): FishState => s.ext.fish;
 
@@ -80,10 +85,20 @@ export const fish: RulesModule = {
   name: 'Fisherfolk',
   blurb: 'Fishing grounds and a lake give fish to spend on small favors.',
   group: 'addon',
-  options: { cap: { label: 'Most fish a player can keep (0 = no limit)', default: 0, min: 0, max: 30 } },
+  options: {
+    cap: { label: 'Most fish a player can keep (0 = no limit)', default: 0, min: 0, max: 30 },
+    "cost.robber": { label: "Send the robber away: fish", default: 2, min: 1, max: 30, adv: true, group: "Fish" },
+    "cost.steal": { label: "Steal a card: fish", default: 3, min: 1, max: 30, adv: true, group: "Fish" },
+    "cost.bank": { label: "Take a card from the bank: fish", default: 4, min: 1, max: 30, adv: true, group: "Fish" },
+    "cost.road": { label: "Build a road: fish", default: 5, min: 1, max: 30, adv: true, group: "Fish" },
+    "cost.devcard": { label: "Draw a development card: fish", default: 7, min: 1, max: 30, adv: true, group: "Fish" },
+    bag1: { label: "One-fish tokens in the bag", default: 11, min: 1, max: 30, adv: true, lock: true, group: "Fish" },
+    bag2: { label: "Two-fish tokens in the bag", default: 10, min: 1, max: 30, adv: true, lock: true, group: "Fish" },
+    bag3: { label: "Three-fish tokens in the bag", default: 8, min: 1, max: 30, adv: true, lock: true, group: "Fish" },
+  },
 
   // ---- setup (FSH-1 .. FSH-4) ----
-  board(board, { rng, players }) {
+  board(board, { rng, players, rules }) {
     const maxGrounds = players >= 5 ? 8 : 6;
     let hexes = board.hexes;
     let graph = { vertices: board.vertices, edges: board.edges };
@@ -145,7 +160,7 @@ export const fish: RulesModule = {
       ...board,
       ...graph,
       hexes,
-      ext: { ...board.ext, fish: { grounds, lake: desert?.id ?? null, lakeNumbers: desert ? LAKE_NUMBERS : [], bag: shuffle(rng, BAG) } },
+      ext: { ...board.ext, fish: { grounds, lake: desert?.id ?? null, lakeNumbers: desert ? LAKE_NUMBERS : [], bag: shuffle(rng, bagOf(rules)) } },
     };
   },
 
@@ -205,7 +220,7 @@ export const fish: RulesModule = {
     const c = cmd as ModCommand;
     if (cmd.type === 'fish.passBoot') return ok({ type: 'fish.bootPassed', from: seat, to: c.target });
     const option = c.option as FishOption;
-    const cost = FISH_COST[option];
+    const cost = fishCost(state, option);
     const spent = (detail: Record<string, unknown> = {}): GameEvent => ({ type: 'fish.spent', seat, option, cost, detail });
     switch (option) {
       case 'robber':
@@ -367,7 +382,7 @@ function problem(state: GameState, seat: number, cmd: Command): string | null {
   }
   if (c.type !== 'fish.spend') return 'Unknown fish command';
   const option = c.option as FishOption;
-  const cost = FISH_COST[option];
+  const cost = fishCost(state, option);
   if (!cost) return 'Pick something to spend fish on';
   if (x.fish[seat] < cost) return `You need ${cost} fish`;
   switch (option) {

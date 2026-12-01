@@ -2,8 +2,8 @@
 // River sides under the roads, a Bridge build item, a coin row with the shop under the hand,
 // and a coin badge per player.
 
-import { RESOURCES, coins } from '../../../engine/index.ts';
-import { BRIDGE_COST, isPoorest, richest, riverEdges } from '../../../engine/modules/river/index.ts';
+import { RESOURCES, coins, opt } from '../../../engine/index.ts';
+import { bridgeCost, buyCost, isPoorest, richest, riverEdges } from '../../../engine/modules/river/index.ts';
 import { Icon } from '../icons.tsx';
 import { Err, ICON, LABEL, useRun } from '../util.tsx';
 import type { BoardLayerProps, ViewProps, WebModule } from './api.ts';
@@ -40,7 +40,7 @@ function Shop({ state, me, legal, send }: ViewProps) {
       `}</style>
       <div class="river-coins" data-testid="river-coins">
         <Icon name="hand-coins" size={18} /> {purse} gold {purse === 1 ? 'coin' : 'coins'}
-        <small class="small"> (2 coins buy 1 card, {Math.max(0, left)} buy{left === 1 ? '' : 's'} left this turn)</small>
+        <small class="small"> ({buyCost(state)} coins buy 1 card, {Math.max(0, left)} buy{left === 1 ? '' : 's'} left this turn)</small>
       </div>
       {purse >= 2 && (
         <div class="river-buy">
@@ -62,15 +62,15 @@ function Shop({ state, me, legal, send }: ViewProps) {
 export const river: WebModule = {
   id: 'river',
   boardUnder: RiverLayer,
-  buildItems: () => [{ key: 'river.bridge', label: 'Bridge', icon: 'road-horizon', cost: BRIDGE_COST, commands: ['river.buildBridge'] }],
+  buildItems: (state) => [{ key: "river.bridge", label: "Bridge", icon: "road-horizon", cost: bridgeCost(state), commands: ['river.buildBridge'] }],
   handExtra: Shop,
   playerBadges({ state, seat }) {
     const n = coins(state, seat);
     return (
       <>
         <span class="badge" data-testid={`coins-${seat}`} title="Gold coins"><Icon name="hand-coins" size={14} /> {n}</span>
-        {richest(state) === seat && <span class="badge" data-testid={`richest-${seat}`} title="Most coins: +1 point">Richest +1</span>}
-        {isPoorest(state, seat) && <span class="badge" data-testid={`poorest-${seat}`} title="Fewest coins: -1 point">Poorest -1</span>}
+        {richest(state) === seat && <span class="badge" data-testid={`richest-${seat}`} title={`Most coins: +${opt(state, "river", "richestVp")} points`}>Richest +{opt<number>(state, "river", "richestVp")}</span>}
+        {isPoorest(state, seat) && <span class="badge" data-testid={`poorest-${seat}`} title="Fewest coins: loses points">Poorest</span>}
       </>
     );
   },

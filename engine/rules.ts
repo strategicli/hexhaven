@@ -194,7 +194,10 @@ export function cardTotals(rules: HouseRules, players = 4): Record<string, numbe
   const big = isBig(players);
   const out: Record<string, number> = Object.fromEntries(RESOURCES.map((r) => [r, (rules.options?.['base.bank'] as number | undefined) ?? (big ? BANK_PER_RESOURCE_BIG : BANK_PER_RESOURCE)]));
   // 5-6 players: a rule set's own cards grow by half (12 -> 18, 15 -> 23).
-  for (const m of activeModules(rules)) for (const [k, n] of Object.entries(m.cards ?? {})) out[k] = big ? Math.ceil(n * 1.5) : n;
+  for (const m of activeModules(rules)) for (const [k, n] of Object.entries(m.cards ?? {})) {
+    const set = rules.options?.[`${m.id}.bank.${k}`];
+    out[k] = typeof set === "number" ? set : big ? Math.ceil(n * 1.5) : n;
+  }
   return out;
 }
 

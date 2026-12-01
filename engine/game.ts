@@ -116,7 +116,14 @@ export function createGameEvent(opts: NewGameOptions): GameEvent {
   for (const [k, v] of Object.entries(asked.options ?? {})) if (k.startsWith('base.') && k.slice(5) in BASE_OPTIONS) options[k] = v;
   if (on.length) {
     rules.modules = on.map((m) => m.id as ModuleId);
-    for (const m of on) for (const [k, o] of Object.entries(m.options ?? {})) options[m.id + '.' + k] = asked.options?.[m.id + '.' + k] ?? o.default;
+    for (const m of on) {
+      for (const [k, o] of Object.entries(m.options ?? {})) {
+        const key = m.id + "." + k;
+        const set = asked.options?.[key];
+        if (!o.adv) options[key] = set ?? o.default;
+        else if (set !== undefined) options[key] = set; // advanced numbers are stored only when changed
+      }
+    }
   } else {
     delete rules.modules;
   }
