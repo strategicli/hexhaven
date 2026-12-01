@@ -602,9 +602,13 @@ function offerToHumans(state: GameState, seat: number, want: Hand, opts: BotOpti
   const missing = RESOURCES.filter((r) => hand[r] < (want[r] ?? 0));
   const spare = RESOURCES.filter((r) => hand[r] - (want[r] ?? 0) >= 1);
   if (!to.length || !missing.length || !spare.length || short(hand, want) > 2) return null;
+  // Only ask for a card somebody there holds, and only ask those who hold it: they must be able to accept.
+  const ask = missing.find((r) => to.some((s) => state.players[s].hand[r] >= 1));
+  if (!ask) return null;
+  const targets = to.filter((s) => state.players[s].hand[ask] >= 1);
   const mine = production(state, seat);
   const give = spare.sort((a, b) => hand[b] - (want[b] ?? 0) - (hand[a] - (want[a] ?? 0)) || mine[b] - mine[a])[0];
-  return { type: 'offerTrade', give: { [give]: 1 }, want: { [missing[0]]: 1 }, to };
+  return { type: 'offerTrade', give: { [give]: 1 }, want: { [ask]: 1 }, to: targets };
 }
 
 // ---- easy ------------------------------------------------------------------------------

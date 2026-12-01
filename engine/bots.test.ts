@@ -132,4 +132,25 @@ describe('bots', () => {
       assert.notEqual(chooseBotCommand(state, 0, level, rng, { ...opts, offered: new Set([0]) })?.type, 'offerTrade');
     }
   });
+
+  test('a computer never asks a person for a card they do not hold', () => {
+    for (const level of ['medium', 'hard'] as const) {
+      const rng = makeRng(4);
+      let state = start(3, 5);
+      const admin = { kind: 'admin', seat: 0 } as const;
+      const run = (actor: Parameters<typeof decide>[1], cmd: Parameters<typeof decide>[2]) => {
+        const res = decide(state, actor, cmd, rng);
+        assert.ok(res.ok, JSON.stringify(res));
+        for (const e of res.events) state = apply(state, e);
+      };
+      while (state.phase === 'setup') run({ kind: 'seat', seat: state.current }, legalCommands(state, state.current)[0]);
+      run(admin, { type: 'admin.forceDice', dice: [2, 3] });
+      run({ kind: 'seat', seat: 0 }, { type: 'roll' });
+      run(admin, { type: 'admin.setHand', seat: 0, hand: { brick: 1, lumber: 0, wool: 0, grain: 2, ore: 2 } });
+      // The person has cards, but no ore: the one card the computer is short of.
+      run(admin, { type: 'admin.setHand', seat: 1, hand: { brick: 0, lumber: 3, wool: 0, grain: 0, ore: 0 } });
+      const cmd = chooseBotCommand(state, 0, level, rng, { botSeats: [0], humanSeats: [1], offerHumans: true });
+      assert.ok(!(cmd?.type === 'offerTrade' && cmd.to.some((t) => Object.entries(cmd.want).some(([r, n]) => state.players[t].hand[r] < (n as number)))));
+    }
+  });
 });
