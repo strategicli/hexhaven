@@ -232,6 +232,10 @@ for (let g = 0; g < games; g++) {
   const from = Math.max(lo, playerRange[0]);
   const players = from + Math.floor(rng() * (Math.min(hi, playerRange[1]) - from + 1));
   if (players >= 5 && rng() < 0.2) rules.specialBuild = false;
+  // Official 5-6 choices: Paired Players (replaces the Special Building Phase), the old limited phase, the old harbor mix.
+  if (players >= 5 && rng() < 0.3) rules.pairedPlayers = true;
+  if (players >= 5 && rng() < 0.25) rules.sbpClassic = true;
+  if (players >= 5 && rng() < 0.25) rules.classicHarbors56 = true;
   if (rng() < 0.5) rules.turnOrderRoll = true;
   if (rng() < 0.5) rules.orderReroll = true;
   if (rng() < 0.4) rules.gentleStart = true;
