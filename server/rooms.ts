@@ -379,6 +379,7 @@ export class Rooms {
     const me = await this.auth(code, tok);
     const isAdmin = String(command?.type).startsWith('admin.');
     if (isAdmin && !me.admin) throw new HttpError(403, 'Admin only');
+    if ((command as Command)?.type === 'rerollOrder' && !me.admin) throw new HttpError(403, 'Only the host can re-roll the turn order');
     const actor: Actor = isAdmin ? { kind: 'admin', seat: me.seat } : { kind: 'seat', seat: me.seat };
     await this.withRetry(code, async (r) => {
       if (!r.state) throw new HttpError(409, 'Game has not started');

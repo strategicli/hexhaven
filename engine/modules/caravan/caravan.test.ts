@@ -2,7 +2,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { apply, createGameEvent, legalCommands, longestRoadLength, makeRng, publicEvent, publicState, victoryPoints } from '../../index.ts';
+import { apply, createGameEvent, legalCommands, longestRoadLength, makeRng, viewEvent, viewState, victoryPoints } from '../../index.ts';
 import type { GameState } from '../../index.ts';
 import { mainTurn, players, refusal, started, step } from '../river/testkit.ts';
 import { CAMELS, camelSides, caravan, openTrails, type CaravanState } from './index.ts';
@@ -107,12 +107,14 @@ test('votes are hidden from viewers until the last vote is in', () => {
   let s = openVote([[1, 0], [0, 0], [0, 0]]);
   const r = step(s, 0, { type: 'caravan.vote', trail: 2, bid: bid(1, 0) });
   s = r.state;
-  assert.deepEqual(cv(publicState(s)).vote!.votes, { 0: { trail: -1, bid: {} } });
+  assert.deepEqual(cv(viewState(s, 1)).vote!.votes, { 0: { trail: -1, bid: {} } });
+  assert.deepEqual(cv(viewState(s, 0)).vote!.votes[0], { trail: 2, bid: bid(1, 0) }, 'you see your own vote');
   assert.deepEqual(cv(s).vote!.votes[0], { trail: 2, bid: bid(1, 0) }, 'the engine keeps the real vote');
-  assert.equal((publicEvent(r.events[0], s) as { trail?: number }).trail, -1);
+  assert.equal((viewEvent(r.events[0], s, 1) as { trail?: number }).trail, -1);
+  assert.equal((viewEvent(r.events[0], s, 0) as { trail?: number }).trail, 2);
   s = step(s, 1, { type: 'caravan.vote', trail: 0, bid: bid(0, 0) }).state;
   s = step(s, 2, { type: 'caravan.vote', trail: 1, bid: bid(0, 0) }).state;
-  assert.equal(publicState(s), s, 'nothing hidden once the votes are in');
+  assert.deepEqual(cv(viewState(s, 1)).vote, cv(s).vote, 'nothing hidden once the votes are in');
 });
 
 test('CAR-12: if every bid is 0 the builder chooses any trail', () => {

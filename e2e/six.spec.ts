@@ -1,4 +1,4 @@
-// 5-6 players: the lobby, the 30-tile board, the Special Building Phase prompt (with computers passing),
+﻿// 5-6 players: the lobby, the 30-tile board, the Special Building Phase prompt (with computers passing),
 // and a 6-player Open Seas map. Screenshots go to C:\dev\_scratch\hexhaven-six-shots (or SIX_SHOTS).
 
 import { expect, test, type Page } from '@playwright/test';
@@ -35,12 +35,15 @@ test('six players: lobby, big board, Special Building Phase with computers', asy
   await page.getByTestId('start-game').click();
   const status = page.getByTestId('status');
   // Roll for turn order, then place two settlements and two roads.
-  for (let i = 0; i < 400; i++) {
+  // Drive until the phase box shows, bounded by the clock (computers pace their moves), not by a guessed number of rounds.
+  const deadline = Date.now() + 5 * 60_000;
+  while (Date.now() < deadline) {
     if (await page.getByTestId('sbp-box').isVisible()) break;
     if (await page.getByTestId('order-roll').isVisible()) await page.getByTestId('order-roll').click();
     else if (await page.getByTestId('confirm-bar').isVisible()) await page.getByTestId('confirm-place').click();
     else if (await page.locator('[data-testid^="vertex-"]').count()) await placeFirst(page, 'vertex');
     else if (await page.locator('[data-testid^="edge-"]').count()) await placeFirst(page, 'edge');
+    else if (await page.getByTestId('end-confirm').isVisible()) await page.getByTestId('end-confirm').click({ timeout: 2000 }).catch(() => {}); // End turn asks "Yes, end turn?"
     else if (await page.getByTestId('prompt-robber').isVisible()) await page.locator('[data-testid^="hex-"]').first().dispatchEvent('click');
     else if (await page.locator('[data-testid^="steal-"]').count()) await page.locator('[data-testid^="steal-"]').first().click();
     else if ((await page.getByTestId('primary-button').count()) && (await page.getByTestId('primary-button').isEnabled())) {
@@ -50,7 +53,7 @@ test('six players: lobby, big board, Special Building Phase with computers', asy
     }
     await page.waitForTimeout(200);
   }
-  await expect(page.getByTestId('sbp-box')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('sbp-box')).toBeVisible();
   await expect(page.getByTestId('sbp-box')).toContainText('Special Building Phase');
   await expect(page.getByTestId('players').locator('li')).toHaveCount(6);
   await expect(page.locator('svg.board polygon.hex')).toHaveCount(30);
@@ -62,7 +65,8 @@ test('six players: lobby, big board, Special Building Phase with computers', asy
   await page.getByTestId('tab-trade').click();
   await expect(page.getByTestId('sbp-box')).toBeVisible();
   await page.getByTestId('sbp-pass').click();
-  await expect(page.getByTestId('sbp-box')).toHaveCount(0, { timeout: 30_000 });
+  // My slot is over when the Pass button goes away (the box itself can come back for the next player's phase).
+  await expect(page.getByTestId('sbp-pass')).toBeHidden({ timeout: 30_000 });
   await expect(status).toBeVisible();
 });
 

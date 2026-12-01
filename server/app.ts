@@ -153,7 +153,7 @@ export function createApp(opts: AppOptions) {
   });
 
   route('GET', '/api/rooms/:code/export', async (req, res, p, url) => {
-    await rooms.auth(p.code, tokenOf(req, url));
+    if (!(await rooms.auth(p.code, tokenOf(req, url))).admin) throw new HttpError(403, 'Only the host can save the game');
     const file = await rooms.export(p.code);
     res.setHeader('content-disposition', `attachment; filename="hexhaven-${file.room.code}-${file.exportedAt.slice(0, 10)}.json"`);
     return file;

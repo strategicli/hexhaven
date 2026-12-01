@@ -1,4 +1,4 @@
-// Event-sourced game core.
+﻿// Event-sourced game core.
 //
 //   decide(state, actor, command) -> events   (validation; may use randomness)
 //   apply(state, event)           -> state    (pure fold; never random)
@@ -139,6 +139,33 @@ export function decide(
   command: Command | AdminCommand,
   rng: Rng = makeRng(randomSeed()),
 ): DecideResult {
+  const bad = junk(command);
+  if (bad) return { ok: false, error: bad };
+  try {
+    return decideChecked(state, actor, command, rng);
+  } catch {
+    return { ok: false, error: 'That move is not valid' }; // whatever shape it was, bad input never crashes the server
+  }
+}
+
+const DANGEROUS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** Refuse garbage at the door: odd command shapes, prototype keys, huge or deeply nested input (rules refuse bad counts themselves). */
+function junk(command: unknown, depth = 0): string | null {
+  const refuse = 'That move is not valid';
+  if (depth === 0 && (!command || typeof command !== 'object' || Array.isArray(command) || typeof (command as { type?: unknown }).type !== 'string')) return refuse;
+  if (!command || typeof command !== 'object') return null;
+  if (depth > 6) return refuse;
+  if (Array.isArray(command)) return command.length > 500 ? refuse : command.map((x) => junk(x, depth + 1)).find(Boolean) ?? null;
+  for (const [k, v] of Object.entries(command)) {
+    if (DANGEROUS.has(k)) return refuse;
+    const inner = junk(v, depth + 1);
+    if (inner) return inner;
+  }
+  return null;
+}
+
+function decideChecked(state: GameState, actor: Actor, command: Command | AdminCommand, rng: Rng): DecideResult {
   let res: DecideResult;
   if (command.type.startsWith('admin.')) {
     res = actor.kind === 'admin' ? decideAdmin(state, command as AdminCommand) : { ok: false, error: 'Only the room admin can do that' };
@@ -1110,7 +1137,7 @@ const collapseDev = (d: DevHand): DevHand => ({ ...emptyDev(), knight: DEV_CARDS
  * re-runs it after replaying an event onto a hidden state.
  */
 export function viewState(state: GameState, seat: number | null): GameState {
-  const s0 = publicState(state);
+  const s0 = state; // module iewState hooks do the hiding for a seat (they may keep what that seat owns), so no hideState here
   const over = s0.phase === 'over';
   // Module secrets first (a game that is over shows everything).
   const s = over ? s0 : mods(s0).reduce((x, m) => m.viewState?.(x, seat) ?? x, s0);
@@ -1127,7 +1154,7 @@ export function viewState(state: GameState, seat: number | null): GameState {
 
 /** A logged event as the player in `seat` may see it: only the thief and the victim see a stolen card; only the buyer sees which development card was bought. */
 export function viewEvent(event: GameEvent, state: GameState, seat: number | null): GameEvent {
-  const e0 = publicEvent(event, state);
+  const e0 = event; // as in viewState: the module iewEvent hooks do the hiding
   const e = state.phase === 'over' ? e0 : mods(state).reduce((x, m) => m.viewEvent?.(x, state, seat) ?? x, e0);
   if (e.type === 'stolen' && seat !== e.seat && seat !== e.victim) return { ...e, card: HIDDEN_CARD as Resource };
   // A Knight stands in, so a hidden state still counts one more card in that hand.

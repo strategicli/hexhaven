@@ -1,4 +1,4 @@
-// Desert Caravans (caravan). Owner: workstream D. Rules: docs/EXPANSIONS.md "Desert Caravans" (CAR-*).
+﻿// Desert Caravans (caravan). Owner: workstream D. Rules: docs/EXPANSIONS.md "Desert Caravans" (CAR-*).
 //
 // Flow: a home built in the main game (settlement or city) opens one `caravan.vote` prompt per
 // seat (pushed by `after`, seat order). Each vote is stored in state.ext.caravan.vote. When the
@@ -96,6 +96,17 @@ function payments(state: GameState, trail: number): Record<number, Hand> {
   return paid;
 }
 
+/** CAR: votes stay secret until every vote is in. Viewers see who voted, not the trail or bid (except their own). */
+function blankVotes(state: GameState, seat: number | null): GameState {
+  const c = cv(state);
+  if (!c?.vote || !state.pending.some((x) => x.kind === 'caravan.vote')) return state;
+  const votes = Object.fromEntries(Object.entries(c.vote.votes).map(([s, v]) => [s, +s === seat ? v : { trail: -1, bid: {} }]));
+  return { ...state, ext: { ...state.ext, caravan: { ...c, vote: { ...c.vote, votes } } } };
+}
+function blankVote(e: GameEvent, state: GameState, seat: number | null): GameEvent {
+  if (e.type !== 'caravan.voted' || e.seat === seat || !state.pending.some((x) => x.kind === 'caravan.vote')) return e;
+  return { ...e, trail: -1, bid: {} };
+}
 export const caravan: RulesModule = {
   id: 'caravan',
   name: 'Desert Caravans',
@@ -230,16 +241,11 @@ export const caravan: RulesModule = {
   },
 
   // CAR: votes stay secret until every vote is in. Viewers see who voted, not the trail or bid.
-  hideState(state) {
-    const c = cv(state);
-    if (!c?.vote || !state.pending.some((x) => x.kind === 'caravan.vote')) return state;
-    const votes = Object.fromEntries(Object.keys(c.vote.votes).map((s) => [s, { trail: -1, bid: {} }]));
-    return { ...state, ext: { ...state.ext, caravan: { ...c, vote: { ...c.vote, votes } } } };
-  },
-  hideEvent(e, state) {
-    if (e.type !== 'caravan.voted' || !state.pending.some((x) => x.kind === 'caravan.vote')) return e;
-    return { ...e, trail: -1, bid: {} };
-  },
+  // `hide*` is for everyone (saved files, spectators); `view*` is for a seat and keeps that seat's own vote.
+  hideState: (state) => blankVotes(state, null),
+  hideEvent: (e, state) => blankVote(e, state, null),
+  viewState: (state, seat) => blankVotes(state, seat),
+  viewEvent: (e, state, seat) => blankVote(e, state, seat),
 
   describe(e, before) {
     const name = (s: number) => before?.players[s]?.name ?? 'A player';

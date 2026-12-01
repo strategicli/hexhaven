@@ -374,7 +374,7 @@ export function Game(props: GameProps) {
           {me !== null && !over && (
             <div class="side-fixed">
               {mp && view && <MyHand view={view} mods={mods} aside={compactPrimary && !confirmEnd ? endTurnBtn : null} />}
-              <TurnOrder state={state} me={me} nameOf={nameOf} send={sendCmd} />
+              <TurnOrder state={state} me={me} admin={isAdmin} nameOf={nameOf} send={sendCmd} />
               {state.sbp && !myPrompt && <SpecialBuild state={state} me={me} nameOf={nameOf} busy={busy} onPass={() => send({ type: 'endTurn' })} />}
               {preview && (
                 <div class="confirm-bar" data-testid="confirm-bar" role="group" aria-label="Confirm your build">

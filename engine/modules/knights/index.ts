@@ -1,4 +1,4 @@
-// Keeps & Raiders (knights). Owner: workstream B. Rules: docs/EXPANSIONS.md "Keeps & Raiders".
+﻿// Keeps & Raiders (knights). Owner: workstream B. Rules: docs/EXPANSIONS.md "Keeps & Raiders".
 // Files: state.ts (shape + helpers), progress.ts (card decks).
 
 import type { Command, DecideResult, GameEvent, GameState, Hand, ModPending } from '../../types.ts';
@@ -502,7 +502,10 @@ export const knights: RulesModule = {
       case 'knights.progressDiscarded':
         return seat === ev.seat ? e : ({ ...ev, card: HIDDEN } as GameEvent);
       case 'knights.progressPlayed':
-        return ev.card === 'quietSpy' && seat !== ev.seat && seat !== ev.target ? ({ ...ev, stolen: HIDDEN } as GameEvent) : e;
+        if (seat === ev.seat || seat === ev.target) return e;
+        if (ev.card === 'quietSpy') return { ...ev, stolen: HIDDEN } as GameEvent;
+        if (ev.card === 'silverTongue' && ev.cards) return { ...ev, cards: { [HIDDEN]: Object.values(ev.cards as Record<string, number>).reduce((a, n) => a + n, 0) } } as GameEvent;
+        return e;
     }
     return e;
   },

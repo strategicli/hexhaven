@@ -1,4 +1,4 @@
-// Fisherfolk (fish). Rules: docs/EXPANSIONS.md "Fisherfolk" (FSH-1 .. FSH-18).
+﻿// Fisherfolk (fish). Rules: docs/EXPANSIONS.md "Fisherfolk" (FSH-1 .. FSH-18).
 // Fish are a private count (state.ext.fish.fish[seat]), not cards. The bag order lives in
 // board.ext.fish.bag (static, FSH-4); its draw index, discard pile, the old boot and the
 // counts live in state.ext.fish. Every draw is an event, so replay never re-rolls.
@@ -238,7 +238,8 @@ export const fish: RulesModule = {
           x.idx = 0;
           x.discard = [];
         }
-        const token = x.bag[x.idx++];
+        const token = e.token as Token; // named by the event so a hidden view (face-down bag) agrees
+        x.bag[x.idx++] = token;
         if (token === 'boot') x.boot = seat;
         else {
           x.fish[seat] += token;
@@ -273,6 +274,21 @@ export const fish: RulesModule = {
         x.passed = true;
         break;
     }
+  },
+
+  // Secrets: the order of the face-down token bag (drawn tokens are public) and the card a 7-fish reward draws.
+  viewState(state) {
+    const x = state.ext.fish as FishState | undefined;
+    if (!x) return state;
+    const bag = state.board.ext?.fish?.bag as string[] | undefined;
+    const board = bag ? { ...state.board, ext: { ...state.board.ext, fish: { ...state.board.ext!.fish, bag: bag.map(() => '?') } } } : state.board;
+    return { ...state, board, ext: { ...state.ext, fish: { ...x, bag: x.bag.map((t, i) => (i < x.idx ? t : '?')) } } };
+  },
+  viewEvent(e, _state, seat) {
+    const ev = e as GameEvent & Record<string, any>;
+    if (ev.type === 'fish.drawn' && ev.bag) return { ...ev, bag: (ev.bag as unknown[]).map(() => '?') } as GameEvent;
+    if (ev.type === 'fish.spent' && ev.option === 'devcard' && ev.detail?.card && seat !== ev.seat) return { ...ev, detail: { ...ev.detail, card: 'knight' } } as GameEvent;
+    return e;
   },
 
   // FSH-17 cap and the once-per-turn boot pass reset at the end of a turn.

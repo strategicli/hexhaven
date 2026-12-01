@@ -12,7 +12,7 @@ import { SCENARIOS } from '../../scenarios/index.ts';
 import { RESOURCES, TERRAIN_RESOURCE, type Board, type Command, type GameEvent, type GameState, type Hand, type Resource } from '../../types.ts';
 import { dropPending, fail, myPending, needFree, ok, opt, type RulesModule } from '../api.ts';
 import { generateIslandMap, portsToBoard, type SeaPlan } from './generator.ts';
-import { cfgOf, edgeHexes, homeIslandIndexes, isLandTerrain, islandsOf, knownLand, seaOf, terrainAt, type SeaCfg } from './geometry.ts';
+import { cfgOf, edgeHexes, homeIslandIndexes, isLandTerrain, islandsOf, knownLand, seaOf, terrainAt, type SeaCfg, type SeaState } from './geometry.ts';
 import { MAX_SHIPS, SHIP_COST, moveTargets, movable, onHomeIsland, setupRoadSpots, setupShipSpots, shipConnects, shipCount, shipSide, shipSpots } from './ships.ts';
 
 const str = (x: unknown) => (typeof x === 'string' ? x : '');
@@ -121,6 +121,15 @@ export const sea: RulesModule = {
 
   init(s) {
     s.ext.sea = { ships: {}, built: [], moved: false, shipNext: false, pirate: cfgOf(s.board).pirate, fogUsed: 0, claimed: {}, bonus: s.players.map(() => 0) };
+  },
+
+  // Secrets: the face-down fog tiles still in the stack (turned-over ones are on the board anyway).
+  viewState(state) {
+    const sea = state.ext.sea as SeaState | undefined;
+    const fog = state.board.ext?.sea?.fog as SeaCfg['fog'];
+    if (!sea || !fog) return state;
+    const stack = fog.stack.map((t, i) => (i < sea.fogUsed ? t : { terrain: '?', number: null }));
+    return { ...state, board: { ...state.board, ext: { ...state.board.ext, sea: { ...state.board.ext!.sea, fog: { ...fog, stack } } } } };
   },
 
   guard(state, seat, cmd) {
@@ -264,6 +273,8 @@ export const sea: RulesModule = {
       case 'sea.fogRevealed': {
         const seat = e.seat as number;
         s.board = { ...s.board, hexes: s.board.hexes.map((h) => (h.id === e.hex ? { ...h, terrain: e.terrain as string, number: e.number as number | null } : h)) };
+        const fog = s.board.ext?.sea?.fog as SeaCfg['fog'];
+        if (fog) fog.stack[sea.fogUsed] = { terrain: e.terrain as string, number: e.number as number | null }; // a hidden view learns the tile as it turns over
         sea.fogUsed++;
         if (e.gift) {
           s.bank[e.gift as string]--;
@@ -375,7 +386,7 @@ export const sea: RulesModule = {
         const fog = [...new Set(vs.flatMap((v) => state.board.vertices[v].hexes))].filter((h) => terrainAt(state.board, h) === 'fog' && !seen.has(h)).sort();
         for (const hex of fog) {
           const tile: { terrain: string; number: number | null } | undefined = cfg.fog.stack[used++];
-          if (!tile) break;
+          if (!tile || tile.terrain === '?') break; // a hidden view cannot turn tiles over; the server does
           seen.add(hex);
           const res: string | null = TERRAIN_RESOURCE[tile.terrain] ?? null;
           const gift = res && bank[res] > 0 ? res : undefined;

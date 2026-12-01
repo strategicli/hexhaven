@@ -108,3 +108,84 @@ test('hidden replays stay in step with the server view: knights + Fortune Deck, 
 test('hidden replays stay in step: knights alone, 4 players', () => {
   for (const seed of [4, 5]) hiddenReplayMatches(['knights'], 4, 900, seed);
 });
+
+test('Helping Hands: Finn\'s stolen card is named only to thief and victim; the helper stack order is hidden', () => {
+  const s = newGame(['helpers'], 3);
+  const finn = { type: 'helpers.used', seat: 0, helper: 'finn', detail: { target: 1, card: 'ore' } } as GameEvent;
+  assert.equal((viewEvent(finn, s, 0) as any).detail.card, 'ore');
+  assert.equal((viewEvent(finn, s, 1) as any).detail.card, 'ore');
+  assert.equal((viewEvent(finn, s, 2) as any).detail.card, HIDDEN);
+  assert.equal((viewEvent(finn, s, null) as any).detail.card, HIDDEN);
+  const v = viewState(s, 2);
+  const h = v.ext.helpers as { stack: string[] };
+  assert.equal(h.stack.length, (s.ext.helpers as { stack: string[] }).stack.length);
+  assert.ok(h.stack.every((c) => c === HIDDEN), 'stack order hidden');
+  assert.ok((v.board.ext!.helpers.order as string[]).every((c) => c === HIDDEN), 'the board copy is hidden too');
+});
+
+test('Keeps & Raiders: Silver Tongue does not list the cards it takes to other players', () => {
+  const s = newGame(['knights'], 3);
+  const ev = { type: 'knights.progressPlayed', seat: 0, card: 'silverTongue', target: 1, cards: { ore: 1, wool: 1 } } as GameEvent;
+  assert.deepEqual((viewEvent(ev, s, 0) as any).cards, { ore: 1, wool: 1 });
+  assert.deepEqual((viewEvent(ev, s, 1) as any).cards, { ore: 1, wool: 1 });
+  assert.deepEqual((viewEvent(ev, s, 2) as any).cards, { [HIDDEN]: 2 });
+  assert.deepEqual((viewEvent(ev, s, null) as any).cards, { [HIDDEN]: 2 });
+});
+
+test('Fisherfolk: the 7-fish card goes to its owner only, and the token bag order is hidden', () => {
+  const s = newGame(['fish'], 3);
+  const ev = { type: 'fish.spent', seat: 1, option: 'devcard', cost: 7, detail: { card: 'victoryPoint' } } as GameEvent;
+  assert.equal((viewEvent(ev, s, 1) as any).detail.card, 'victoryPoint');
+  assert.equal((viewEvent(ev, s, 0) as any).detail.card, 'knight');
+  assert.equal((viewEvent(ev, s, null) as any).detail.card, 'knight');
+  const bag = (s.ext.fish as { bag: unknown[] }).bag;
+  const v = viewState(s, 0);
+  assert.equal((v.ext.fish as { bag: unknown[] }).bag.length, bag.length);
+  assert.ok((v.ext.fish as { bag: unknown[] }).bag.every((t) => t === HIDDEN), 'bag order hidden');
+  assert.ok((v.board.ext!.fish.bag as unknown[]).every((t) => t === HIDDEN), 'the board copy is hidden too');
+  const drawn = { type: 'fish.drawn', seat: 0, token: 2, bag: [1, 2, 3] } as GameEvent;
+  assert.deepEqual((viewEvent(drawn, s, 1) as any).bag, [HIDDEN, HIDDEN, HIDDEN]);
+});
+
+test('Open Seas: face-down tiles in the stack are hidden in every view', () => {
+  const names = [{ name: 'A' }, { name: 'B' }, { name: 'C' }];
+  const s = apply(null, createGameEvent({ players: names, seed: 3, rules: { modules: ['sea'], options: { 'sea.fog': true } } }));
+  const stack = s.board.ext!.sea.fog.stack as { terrain: string }[];
+  assert.ok(stack.length > 0 && stack.some((t) => t.terrain !== HIDDEN), 'the real game has a fog stack');
+  for (const seat of [0, null]) {
+    const v = viewState(s, seat);
+    assert.ok((v.board.ext!.sea.fog.stack as { terrain: string }[]).every((t) => t.terrain === HIDDEN));
+    assert.equal(v.board.ext!.sea.fog.stack.length, stack.length);
+  }
+});
+
+test('hidden replays stay in step: Helping Hands + Fisherfolk + Open Seas fog', () => {
+  const names = [{ name: 'A' }, { name: 'B' }, { name: 'C' }];
+  for (const seed of [1, 2]) {
+    let s = apply(null, createGameEvent({ players: names, seed, rules: { modules: ['helpers', 'fish', 'sea'], options: { 'sea.fog': true } } }));
+    const mine = [0, 1, 2, null].map((seat) => viewState(s, seat));
+    play(s, 500, seed, (before, events, after) => {
+      [0, 1, 2, null].forEach((seat, i) => {
+        for (const e of events) mine[i] = viewState(apply(mine[i]!, viewEvent(e, before, seat)), seat);
+        assert.deepEqual(mine[i], viewState(after, seat), `seat ${seat} drifted after ${events.map((e) => e.type).join(',')}`);
+      });
+    });
+  }
+});
+
+test('garbage commands are refused with an error, never thrown', () => {
+  const s = apply(null, createGameEvent({ players: [{ name: 'A' }, { name: 'B' }, { name: 'C' }], seed: 1 }));
+  const rng = makeRng(1);
+  const junk: unknown[] = [
+    null, 7, 'x', [], {}, { type: 5 }, { type: 'bankTrade', give: null, get: 7 },
+    { type: 'offerTrade', give: 'ore', get: [] }, { type: 'offerTrade', give: { ore: -1 }, get: { wool: 1.5 } },
+    { type: 'discard', cards: 'all' }, { type: 'discard', cards: null }, { type: 'playMonopoly', resource: {} },
+    JSON.parse('{"type":"offerTrade","give":{"__proto__":{"x":1}},"get":{"ore":1}}'),
+    JSON.parse('{"type":"discard","cards":{"constructor":1}}'),
+    { type: 'knights.play', card: ['a'] }, { type: 'helpers.use', helper: {} }, { type: 'admin.setHand', seat: 0, hand: null },
+  ];
+  for (const seat of [0, 1]) for (const c of junk) {
+    const r = decide(s, { kind: 'seat', seat }, c as never, rng);
+    assert.equal(r.ok, false, JSON.stringify(c));
+  }
+});

@@ -342,6 +342,7 @@ export const helpers: RulesModule = {
         if (e.take) h.display = h.display.filter((x) => x !== e.take);
         h.held[seat] = (e.take as string | null) ?? null;
         refill(h);
+        if (e.display) h.display = e.display as string[]; // a hidden view's stack is face down
         h.swapped = true;
         break;
       }
@@ -429,8 +430,33 @@ export const helpers: RulesModule = {
     }
   },
 
+  // Secrets: the face-down helper stack's order (only the count shows) and the card Finn takes (thief and victim only).
+  viewState(state) {
+    const h = state.ext.helpers as HelperState | undefined;
+    if (!h) return state;
+    const order = state.board.ext?.helpers?.order as string[] | undefined;
+    const board = order ? { ...state.board, ext: { ...state.board.ext, helpers: { ...state.board.ext!.helpers, order: order.map(() => '?') } } } : state.board;
+    return { ...state, board, ext: { ...state.ext, helpers: { ...h, stack: h.stack.map(() => '?') } } };
+  },
+  viewEvent(e, state, seat) {
+    const ev = e as GameEvent & Record<string, any>;
+    if (ev.type === 'helpers.used' && ev.helper === 'finn' && ev.detail?.card && seat !== ev.seat && seat !== ev.detail.target) {
+      return { ...ev, detail: { ...ev.detail, card: '?' } } as GameEvent;
+    }
+    const h = state.ext.helpers as HelperState | undefined;
+    if (ev.type === 'helpers.swapped' && h && !ev.display) {
+      // The display refills from the face-down stack, so say what it becomes (a hidden view cannot look).
+      const g = { ...h, stack: [...h.stack], display: h.display.filter((x) => x !== ev.take) };
+      if (ev.give) g.stack.push(ev.give);
+      refill(g);
+      return { ...ev, display: g.display } as GameEvent;
+    }
+    return e;
+  },
+
   check(state) {
     const h = hs(state);
+    if (h.stack.includes('?')) return null; // a hidden view
     const all = [...h.stack, ...h.display, ...h.held.filter((x): x is string => x !== null)];
     if (all.length !== HELPER_IDS.length || new Set(all).size !== HELPER_IDS.length) return 'helper cards are not conserved';
     if (h.dealt && h.display.length > 3) return 'display too big';

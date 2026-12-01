@@ -5,14 +5,14 @@ import { Dice } from './Dice.tsx';
 import { Icon } from './icons.tsx';
 import { Err, useRun } from './util.tsx';
 
-export function TurnOrder({ state, me, nameOf, send }: { state: GameState; me: number | null; nameOf: (s: number) => string; send: (c: Command) => Promise<void> }) {
+export function TurnOrder({ state, me, admin, nameOf, send }: { state: GameState; me: number | null; admin: boolean; nameOf: (s: number) => string; send: (c: Command) => Promise<void> }) {
   const r = state.orderRoll;
   const [run, err] = useRun();
   if (!r) return null;
   const started = state.setup === null || state.setup.step > 0 || !!state.setup.vertex;
   if (r.fin && started) return null; // the first piece is down: the order now lives in the players strip
   const myRoll = !r.fin && me !== null && r.todo[0] === me;
-  const canAgain = r.fin && me !== null && !!state.rules.orderReroll;
+  const canAgain = r.fin && admin && !!state.rules.orderReroll;
   const seats = r.fin ? r.done : state.players.map((p) => p.seat);
   const total = (s: number) => (r.rolls[s] ? r.rolls[s][0] + r.rolls[s][1] : 0);
   const tied = !r.fin && r.round > 1;
