@@ -13,7 +13,7 @@ import { canPromote, knightReach, knightSpots, promotable, readyKnights, retreat
 import {
   ACTIVATE_COST, KNIGHT_COST, KNIGHTS_PER_LEVEL, knightCount, refreshLongestRoad,
   COMMODITIES, MAX_WALLS, TERRAIN_COMMODITY, TRACKS, TRACK_COMMODITY, TRACK_NAME, ABILITY_NAME, WALL_COST,
-  citiesOf, hexById, ks, metroEligible, moduleVp, wallSpots, mine, dropPrompt as drop, sample, type KState, type Track,
+  HIDDEN, takeCard, citiesOf, hexById, ks, metroEligible, moduleVp, wallSpots, mine, dropPrompt as drop, sample, type KState, type Track,
 } from './state.ts';
 import { CHEAP_CITY, answerApply, answerDecide, cardsDescribe, cardsLegal, playApply, playDecide } from './cards.ts';
 
@@ -253,7 +253,7 @@ export const knights: RulesModule = {
         if (!mine(state, seat, 'knights.defenderPick')) return fail('Nothing to pick');
         if (c.track === null && !anyDeck(state)) return ok({ type: 'knights.defenderDrew', seat, track: null });
         if (!isTrack(c.track) || !k.decks[c.track].length) return fail('Pick a deck that still has cards');
-        return ok({ type: 'knights.defenderDrew', seat, track: c.track });
+        return ok({ type: 'knights.defenderDrew', seat, track: c.track, card: k.decks[c.track][0] });
       }
       case 'knights.aqueductPick': {
         if (!mine(state, seat, 'knights.aqueductPick')) return fail('Nothing to pick');
@@ -363,14 +363,13 @@ export const knights: RulesModule = {
         break;
       case 'knights.defenderDrew':
         drop(s, ev.seat, 'knights.defenderPick');
-        if (ev.track) drawCard(s, ev.seat, ev.track);
+        if (ev.track) drawCard(s, ev.seat, ev.track, ev.card);
         break;
       case 'knights.progressDrawn':
-        drawCard(s, ev.seat, ev.track);
+        drawCard(s, ev.seat, ev.track, ev.card);
         break;
       case 'knights.progressDiscarded': {
-        const h = k.hands[ev.seat];
-        h.splice(h.indexOf(ev.card), 1);
+        takeCard(k.hands[ev.seat], ev.card);
         k.decks[ev.track as Track].push(ev.card);
         checkProgressLimit(s, ev.seat);
         break;
@@ -481,6 +480,31 @@ export const knights: RulesModule = {
     out.push(...sample(moves, 20));
     for (const vertex of chaseSpots(state, seat)) out.push({ type: 'knights.chaseRobber', vertex });
     return out;
+  },
+
+  // Secrets: other players' progress cards and every deck's order stay hidden (counts only). Played cards
+  // are public (the play event names them); a drawn card is named only to its owner, except VP cards.
+  viewState(state, seat) {
+    const k = state.ext.knights as KState | undefined;
+    if (!k) return state;
+    const mask = (a: string[]) => a.map(() => HIDDEN);
+    const maskDecks = (d: Record<string, string[]>) => Object.fromEntries(Object.entries(d).map(([t, a]) => [t, mask(a)]));
+    const order = state.board.ext?.knights?.deckOrder as Record<string, string[]> | undefined;
+    const board = order ? { ...state.board, ext: { ...state.board.ext, knights: { ...state.board.ext!.knights, deckOrder: maskDecks(order) } } } : state.board;
+    return { ...state, board, ext: { ...state.ext, knights: { ...k, decks: maskDecks(k.decks) as KState['decks'], hands: k.hands.map((h, i) => (i === seat ? h : mask(h))) } } };
+  },
+  viewEvent(e, _state, seat) {
+    const ev = e as GameEvent & Record<string, any>;
+    switch (ev.type) {
+      case 'knights.progressDrawn':
+      case 'knights.defenderDrew':
+        return seat === ev.seat || !ev.card || CARDS[ev.card]?.vp ? e : ({ ...ev, card: HIDDEN } as GameEvent);
+      case 'knights.progressDiscarded':
+        return seat === ev.seat ? e : ({ ...ev, card: HIDDEN } as GameEvent);
+      case 'knights.progressPlayed':
+        return ev.card === 'quietSpy' && seat !== ev.seat && seat !== ev.target ? ({ ...ev, stolen: HIDDEN } as GameEvent) : e;
+    }
+    return e;
   },
 
   describe(e, before) {

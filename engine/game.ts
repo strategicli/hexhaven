@@ -1110,8 +1110,10 @@ const collapseDev = (d: DevHand): DevHand => ({ ...emptyDev(), knight: DEV_CARDS
  * re-runs it after replaying an event onto a hidden state.
  */
 export function viewState(state: GameState, seat: number | null): GameState {
-  const s = publicState(state);
-  const over = s.phase === 'over';
+  const s0 = publicState(state);
+  const over = s0.phase === 'over';
+  // Module secrets first (a game that is over shows everything).
+  const s = over ? s0 : mods(s0).reduce((x, m) => m.viewState?.(x, seat) ?? x, s0);
   return {
     ...s,
     devDeck: collapseDev(s.devDeck),
@@ -1125,7 +1127,8 @@ export function viewState(state: GameState, seat: number | null): GameState {
 
 /** A logged event as the player in `seat` may see it: only the thief and the victim see a stolen card; only the buyer sees which development card was bought. */
 export function viewEvent(event: GameEvent, state: GameState, seat: number | null): GameEvent {
-  const e = publicEvent(event, state);
+  const e0 = publicEvent(event, state);
+  const e = state.phase === 'over' ? e0 : mods(state).reduce((x, m) => m.viewEvent?.(x, state, seat) ?? x, e0);
   if (e.type === 'stolen' && seat !== e.seat && seat !== e.victim) return { ...e, card: HIDDEN_CARD as Resource };
   // A Knight stands in, so a hidden state still counts one more card in that hand.
   if (e.type === 'devBought' && seat !== e.seat) return { ...e, card: 'knight' };

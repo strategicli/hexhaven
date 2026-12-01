@@ -6,7 +6,7 @@ import { PIECE_LIMITS } from '../../types.ts';
 import { pieceCount } from '../../rules.ts';
 import { opt } from '../api.ts';
 import { CARDS } from './progress.ts';
-import { PROGRESS_LIMIT, RAIDER_ATTACK_AT, TRACKS, activeStrength, citiesOf, ks, metroCorners, refreshLongestRoad, type Track } from './state.ts';
+import { HIDDEN, PROGRESS_LIMIT, RAIDER_ATTACK_AT, TRACKS, activeStrength, citiesOf, ks, metroCorners, refreshLongestRoad, type Track } from './state.ts';
 
 export type Face = 'raider' | Track;
 /** KNT-41: 3 raider faces, one gate per track. */
@@ -77,11 +77,13 @@ export function applyAttack(s: GameState, ev: { result: string; affected: number
 }
 
 /** Take the top card of a track's deck into a hand (VP cards are revealed at once). Pure. */
-export function drawCard(s: GameState, seat: number, track: Track): void {
+export function drawCard(s: GameState, seat: number, track: Track, seen?: string): void {
   const k = ks(s);
-  const card = k.decks[track].shift();
-  if (!card) return;
-  if (CARDS[card].vp) k.vpCards[seat].push(card);
+  const top = k.decks[track].shift();
+  if (!top) return;
+  // In a hidden view the deck holds HIDDEN stand-ins; the event names the card only when it is public (a VP card) or mine.
+  const card = top === HIDDEN && seen ? seen : top;
+  if (CARDS[card]?.vp) k.vpCards[seat].push(card);
   else k.hands[seat].push(card);
   checkProgressLimit(s, seat);
 }

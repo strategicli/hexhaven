@@ -37,6 +37,10 @@ export const EVENT_NAMES: Record<string, string> = {
 };
 export const eventOf = (w: number, r: number): string | undefined => EVENTS[`${w},${r}`];
 
+/** Stand-in for a card nobody may see yet (the draw order is secret). */
+const HIDE = -1;
+const hideOrder = (order: number[], seen: number) => order.map((c, i) => (i < seen ? c : HIDE));
+
 interface Deck { order: number[]; idx: number; last: { w: number; r: number; event?: string } | null; tremor: boolean; market: boolean }
 const deck = (s: GameState) => s.ext.eventDeck as Deck;
 
@@ -122,11 +126,33 @@ export const eventDeck: RulesModule = {
     if (e.type === 'rolled') {
       const x = e.dice.extra?.eventDeck as { w: number; r: number; order?: number[] } | undefined;
       if (x?.order) [d.order, d.idx] = [x.order, 0];
-      if (x) d.idx++;
+      if (x) {
+        if (d.order[d.idx] === HIDE) d.order[d.idx] = (x.w - 1) * 6 + (x.r - 1); // a hidden view learns each card as it is drawn
+        d.idx++;
+      }
       d.last = x ? { w: x.w, r: x.r, event: eventOf(x.w, x.r) } : null;
     } else if (e.type === 'turnEnded') {
       d.tremor = d.market = false;
     }
+  },
+
+  // Secrets: nobody sees the draw order, only the discarded cards (already drawn) and how many are left.
+  viewState(state) {
+    const d = state.ext.eventDeck as Deck | undefined;
+    if (!d) return state;
+    const extra = state.dice?.extra?.eventDeck;
+    return {
+      ...state,
+      board: { ...state.board, ext: { ...state.board.ext, eventDeck: { ...state.board.ext?.eventDeck, order: hideOrder(state.board.ext?.eventDeck?.order ?? [], 0) } } },
+      ext: { ...state.ext, eventDeck: { ...d, order: hideOrder(d.order, d.idx) } },
+      ...(extra?.order && state.dice ? { dice: { ...state.dice, extra: { ...state.dice.extra, eventDeck: { ...extra, order: hideOrder(extra.order, 0) } } } } : {}),
+    };
+  },
+  viewEvent(e) {
+    if (e.type !== 'rolled') return e;
+    const x = e.dice.extra?.eventDeck as { order?: number[] } | undefined;
+    if (!x?.order) return e;
+    return { ...e, dice: { ...e.dice, extra: { ...e.dice.extra, eventDeck: { ...x, order: hideOrder(x.order, 0) } } } };
   },
 
   // FOR-14: the event resolves right after production.

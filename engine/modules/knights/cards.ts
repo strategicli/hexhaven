@@ -12,7 +12,7 @@ import { CARDS } from './progress.ts';
 import { knightSpots, promotable } from './pieces.ts';
 import { checkProgressLimit } from './raiders.ts';
 import {
-  COMMODITIES, KNIGHTS_PER_LEVEL, TRACKS, citiesOf, dropPrompt as drop, homesOf, isLandHex, knightCount, ks, mine, refreshLongestRoad, sample, wallSpots,
+  COMMODITIES, KNIGHTS_PER_LEVEL, TRACKS, takeCard, citiesOf, dropPrompt as drop, homesOf, isLandHex, knightCount, ks, mine, refreshLongestRoad, sample, wallSpots,
 } from './state.ts';
 
 /** Apothecary (KNT): the next city this turn costs this instead (applied by the knights `cost` hook). */
@@ -166,7 +166,7 @@ export function playApply(s: GameState, ev: Record<string, any>): void {
   const seat = ev.seat as number;
   const hand = s.players[seat].hand;
   const h = k.hands[seat];
-  h.splice(h.indexOf(ev.card), 1);
+  takeCard(h, ev.card);
   k.decks[CARDS[ev.card].track].push(ev.card); // KNT-50: back to the bottom of its deck
   const push = (p: Record<string, unknown>) => s.pending.push({ kind: p.kind, seat, ...p } as ModPending);
   switch (ev.card) {
@@ -201,7 +201,7 @@ export function playApply(s: GameState, ev: Record<string, any>): void {
     case 'turncoat': s.pending.push({ kind: 'knights.removeKnight', seat: ev.target, by: seat }); break;
     case 'quietSpy': {
       const th = k.hands[ev.target];
-      th.splice(th.indexOf(ev.stolen), 1);
+      takeCard(th, ev.stolen);
       h.push(ev.stolen);
       checkProgressLimit(s, seat);
       break;

@@ -112,6 +112,12 @@ export interface RulesModule {
    */
   hideState?(state: GameState): GameState;
   hideEvent?(event: GameEvent, state: GameState): GameEvent;
+  /**
+   * Per-seat secrets (`seat` null = spectator): like hideState/hideEvent but may keep what that seat owns
+   * (its own progress cards). Must be safe to run again on its own output (the browser re-runs it).
+   */
+  viewState?(state: GameState, seat: number | null): GameState;
+  viewEvent?(event: GameEvent, state: GameState, seat: number | null): GameEvent;
 }
 
 // ---- helpers for module authors ----------------------------------------------

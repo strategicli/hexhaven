@@ -5,6 +5,15 @@ import type { GameState, Hex, ModPending } from '../../types.ts';
 import { activeModules } from '../index.ts';
 import { longestRoadLength } from '../../rules.ts';
 
+/** Stand-in for a progress card the viewer may not see (hands and decks in a per-seat view). */
+export const HIDDEN = '?';
+
+/** Remove `card` from a hand, or a hidden stand-in when the viewer cannot see which card it was. */
+export function takeCard(hand: string[], card: string): void {
+  const i = hand.includes(card) ? hand.indexOf(card) : hand.indexOf(HIDDEN);
+  if (i >= 0) hand.splice(i, 1);
+}
+
 export type Track = 'trade' | 'politics' | 'science';
 export const TRACKS: readonly Track[] = ['trade', 'politics', 'science'];
 /** KNT-18: the commodity that pays for each track. */
