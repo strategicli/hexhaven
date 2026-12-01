@@ -47,6 +47,12 @@ test('one human plus three Hard bots, played through the UI to a winner', async 
   }
   await page.getByTestId('start-game').click();
   await expect(page.getByTestId('status')).toBeVisible();
+  // number discs can be switched off and back on
+  await page.getByTestId('toggle-discs').click();
+  await expect(page.getByTestId('toggle-discs')).toHaveAttribute('aria-pressed', 'false');
+  await shot('no-discs');
+  await page.getByTestId('toggle-discs').click();
+  await expect(page.getByTestId('toggle-discs')).toHaveAttribute('aria-pressed', 'true');
 
   const click = (id: string) => page.getByTestId(id).first().click({ timeout: 5000 });
   const tap = (id: string) => page.getByTestId(id).first().dispatchEvent('click'); // SVG board spots
@@ -123,7 +129,11 @@ test('one human plus three Hard bots, played through the UI to a winner', async 
   const myTurnActions = async () => {
     for (let i = 0; i < 6; i++) if (!(await build('city'))) break;
     for (let i = 0; i < 6; i++) if (!(await build('settlement'))) break;
-    if (await build('devCard')) await build('devCard');
+    if (await build('devCard')) {
+      await build('devCard');
+      await click('tab-cards');
+      await once('cards');
+    }
     if (bankTrades < 3) {
       await click('tab-trade');
       if (await bankTrade()) bankTrades++;

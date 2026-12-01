@@ -37,7 +37,10 @@ Scripts:
 2. Add **Neon** from the Vercel Marketplace (Storage → Neon). This sets `DATABASE_URL`, and
    the tables are created on first request.
 3. Optional: set `HEXHAVEN_PASSPHRASE` to put a family password in front of the site.
-4. Every push to `main` deploys. A failing `npm run check` blocks the deploy.
+4. Deploys are manual: the Vercel project (`hexhaven`, live at https://hexhaven-chi.vercel.app)
+   is not connected to GitHub, so pushes do nothing. From a clean checkout of `main` linked
+   with `vercel link --project hexhaven`, run `vercel deploy --prod`. A failing
+   `npm run check` blocks the deploy.
 
 ## Configuration (environment variables)
 | Var | Where | Default |

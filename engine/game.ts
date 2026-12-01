@@ -1034,7 +1034,7 @@ function baseDescribe(event: BaseEvent, before: GameState | null): string {
 export const BASE: RulesModule = {
   id: 'base',
   name: 'Base game',
-  blurb: 'Roads, houses, cities, development cards, the robber and trading.',
+  blurb: 'Roads, settlements, cities, development cards, the robber and trading.',
   group: 'expansion',
   decide: (state, seat, cmd, rng) => baseDecide(state, seat, cmd as BaseCommand, rng),
   apply: (s, e) => baseApply(s, e as BaseEvent),

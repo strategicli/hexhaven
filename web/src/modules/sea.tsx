@@ -126,7 +126,7 @@ function SeaHand({ state, me, legal, send }: ViewProps) {
   const choose = legal.some((c) => c.type === 'sea.chooseShip');
   const used = shipCount(state, me);
   const pick = (ship: boolean) => (
-    <button class="chip" disabled={ship && !!state.setup?.vertex && setupShipSpots(state, state.setup.vertex).length === 0} title={ship ? 'A ship needs a side of this house that touches the sea' : undefined} data-testid={ship ? 'sea-choose-ship' : 'sea-choose-road'} aria-pressed={sea.shipNext === ship} style={sea.shipNext === ship ? 'font-weight:700;outline:2px solid #ffd23f' : ''} onClick={() => run(() => send({ type: 'sea.chooseShip', ship }))}>
+    <button class="chip" disabled={ship && !!state.setup?.vertex && setupShipSpots(state, state.setup.vertex).length === 0} title={ship ? 'A ship needs a side of this settlement that touches the sea' : undefined} data-testid={ship ? 'sea-choose-ship' : 'sea-choose-road'} aria-pressed={sea.shipNext === ship} style={sea.shipNext === ship ? 'font-weight:700;outline:2px solid #ffd23f' : ''} onClick={() => run(() => send({ type: 'sea.chooseShip', ship }))}>
       <Icon name={ship ? 'path' : 'road-horizon'} size={16} /> {ship ? 'Ship' : 'Road'}
     </button>
   );

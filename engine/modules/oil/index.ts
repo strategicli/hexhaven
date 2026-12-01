@@ -163,7 +163,7 @@ export const oil: RulesModule = {
         const n = d.reduced.length;
         return d.hex === null
           ? `${text}. Pollution hit its limit, but no well had a city to flood`
-          : `${text}. Pollution hit its limit: a well flooded and ${n} ${n === 1 ? 'city fell back to a house' : 'cities fell back to houses'}`;
+          : `${text}. Pollution hit its limit: a well flooded and ${n} ${n === 1 ? 'city fell back to a settlement' : 'cities fell back to settlements'}`;
       }
       case 'oil.locked':
         return `${name(e.seat)} locked away 2 oil for a point (${e.tokens} of ${MAX_RESERVE})`;

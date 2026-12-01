@@ -16,7 +16,7 @@ import type { Rng } from '../../rng.ts';
 export const HELPER_IDS = ['tilly', 'barnaby', 'hazel', 'marlow', 'pip', 'rosa', 'finn', 'juno', 'otto', 'ada'] as const;
 export const HELPER_INFO: Record<string, { name: string; kind: 'turn' | 'reaction'; text: string }> = {
   tilly: { name: 'Tilly the Trader', kind: 'turn', text: 'Trade 2 identical cards for 1 resource of your choice.' },
-  barnaby: { name: 'Barnaby Builder', kind: 'turn', text: 'After building a house this turn, build 1 free road (or ship).' },
+  barnaby: { name: 'Barnaby Builder', kind: 'turn', text: 'After building a settlement this turn, build 1 free road (or ship).' },
   hazel: { name: 'Hazel the Shield', kind: 'reaction', text: 'When you must discard on a 7, discard 3 fewer cards.' },
   marlow: { name: 'Marlow the Mover', kind: 'turn', text: 'Pick up a road with an open end and place it on another legal spot.' },
   pip: { name: 'Pip the Planner', kind: 'turn', text: 'Your next build this turn costs 1 card less.' },

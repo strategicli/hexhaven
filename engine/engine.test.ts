@@ -911,3 +911,15 @@ test('two-player games still set up and play', () => {
   for (let i = 0; i < 6; i++) passTurn(g);
   assert.deepEqual(replay(g.log), g.state);
 });
+
+test('seat 0 roads count as occupied: nobody can build on them', () => {
+  const g = emptyMain();
+  const [e] = Object.keys(g.state.board.edges);
+  const [a] = g.state.board.edges[e].vertices;
+  g.state.roads[e] = 0;
+  g.state.buildings[a] = { owner: 1, kind: 'settlement' };
+  g.state.current = 1;
+  setHands(g, { 1: RICH });
+  assert.ok(!legalRoadSpots(g.state, 1).includes(e), 'seat 0 owns this edge');
+  refused(g, seat(1), { type: 'placeRoad', edge: e }, /can't build a road there/);
+});

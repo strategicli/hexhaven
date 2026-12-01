@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks';
 import { cardKinds, canAfford, handTotal, tradeRatio, type GameState, type Hand, type TradeOffer } from '../../engine/index.ts';
 import { api } from './api.ts';
 import { Icon } from './icons.tsx';
-import { Cost, Err, ICON, LABEL, RES_COLOR, useRun } from './util.tsx';
+import { Cost, Err, ResIcon, LABEL, RES_COLOR, useRun } from './util.tsx';
 
 export interface Draft {
   give: Hand;
@@ -27,7 +27,7 @@ export function BankTrade({ code, state, me, canTrade }: { code: string; state: 
           return (
             <button key={r} class={`res ${give === r ? 'on' : ''}`} data-testid={`bank-give-${r}`} disabled={!canTrade || hand[r] < ratio}
               onClick={() => setGive(give === r ? null : r)} style={{ '--c': RES_COLOR[r] }}>
-              <span class="em">{ICON[r]}</span><span>{LABEL[r]}</span><b>{ratio}:1</b>
+              <span class="em"><ResIcon r={r} /></span><span>{LABEL[r]}</span><b>{ratio}:1</b>
             </button>
           );
         })}
@@ -39,7 +39,7 @@ export function BankTrade({ code, state, me, canTrade }: { code: string; state: 
             {cardKinds(state).filter((r) => r !== give).map((r) => (
               <button key={r} class="res" data-testid={`bank-get-${r}`} disabled={state.bank[r] < 1} style={{ '--c': RES_COLOR[r] }}
                 onClick={() => run(async () => { await api.command(code, { type: 'bankTrade', give, get: r }); setGive(null); })}>
-                <span class="em">{ICON[r]}</span><span>{LABEL[r]}</span>
+                <span class="em"><ResIcon r={r} /></span><span>{LABEL[r]}</span>
               </button>
             ))}
           </div>
@@ -81,7 +81,7 @@ export function Composer(props: { code: string; state: GameState; me: number; dr
         return (
           <div key={r} class="res-wrap">
             <button class={`res ${n ? 'on' : ''}`} data-testid={`trade-${side}-${r}`} disabled={side === 'give' && hand[r] <= n} style={{ '--c': RES_COLOR[r] }} onClick={() => bump(side, r, 1)}>
-              <span class="em">{ICON[r]}</span><span>{LABEL[r]}</span><b>{n || ''}</b>
+              <span class="em"><ResIcon r={r} /></span><span>{LABEL[r]}</span><b>{n || ''}</b>
             </button>
             {n > 0 && <button class="mini" aria-label={`Remove one ${LABEL[r]}`} data-testid={`trade-${side}-less-${r}`} onClick={() => bump(side, r, -1)}><Icon name="minus" size={14} /></button>}
           </div>

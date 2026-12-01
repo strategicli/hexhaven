@@ -32,7 +32,7 @@ export const EVENT_NAMES: Record<string, string> = {
   road: 'Open Road: build 1 free road',
   winter: 'Lean Winter: players with more than 5 cards discard 1',
   peddler: 'Wandering Peddler: swap 1 card for a resource of your choice',
-  vein: 'Rich Vein: players with a house on mountains take 1 ore',
+  vein: 'Rich Vein: players with a settlement or city on mountains take 1 ore',
   fair: 'Great Fair: players with fewer than 4 cards take 1 resource',
 };
 export const eventOf = (w: number, r: number): string | undefined => EVENTS[`${w},${r}`];

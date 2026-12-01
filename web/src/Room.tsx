@@ -133,6 +133,7 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
   useAlerts(replayed, mySeat);
 
   // Who am I in this room? Also fetches the freshest room, so my own moves show without waiting for the stream.
+  let tries = 0;
   const refreshMe = async () => {
     if (!getToken(code)) return;
     try {
@@ -140,7 +141,13 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
       setMySeat(r.me?.seat ?? null);
       setIsAdmin(!!r.me?.admin);
       setRoom(r.room);
-    } catch {
+    } catch (e) {
+      // Only a real "you are not seated here" answer forgets the seat. A network or server hiccup must not
+      // turn a player into a spectator (no Roll button, "Brandon's turn" instead of "Your turn") for good.
+      if ((e as { status?: number }).status !== 401) {
+        if (tries++ < 5) setTimeout(refreshMe, 2000); // blip: try again
+        return;
+      }
       clearToken(code);
       setMySeat(null);
     }
@@ -196,6 +203,7 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
         setRoom(m.room);
         setChat(m.chat);
       } else if (m.kind === 'room') {
+        if (mySeatRef.current === null && getToken(code)) refreshMe();
         setRoom(m.room);
         const me = m.room.seats.find((s: { seat: number }) => s.seat === mySeatRef.current);
         if (me) setIsAdmin(me.admin);
@@ -214,6 +222,12 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
     const t = window.setTimeout(wake, 1500);
     return () => clearTimeout(t);
   }, [room, thinking, mySeat]);
+  // Number discs under the dice numbers: each viewer's own choice, remembered on this device.
+  const [discs, setDiscs] = useState(() => { try { return localStorage.getItem('hh:discs') !== 'off'; } catch { return true; } });
+  const toggleDiscs = () => {
+    setDiscs(!discs);
+    try { localStorage.setItem('hh:discs', discs ? 'off' : 'on'); } catch { /* private window: fine for this visit */ }
+  };
 
   if (!view) return <main class="home"><p>Loading room {code}…</p></main>;
 
@@ -246,13 +260,19 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
         >
           ⏱ {SPEED_LABEL[speed]}
         </button>
+        {view.state && (
+          // in the top bar so it never covers the board or squeezes the panel on phones
+          <button class="disc-toggle" aria-pressed={discs} data-testid="toggle-discs" onClick={toggleDiscs}>
+            <Icon name={discs ? 'check-circle' : 'prohibit'} size={16} /> Number discs
+          </button>
+        )}
         <span class="code" title="Room code" data-testid="room-code">{code}</span>
         <span class={connected ? 'dot on' : 'dot'} title={connected ? 'Live' : 'Reconnecting…'} />
       </header>
       {!view.state ? (
         <Lobby room={view} code={code} mySeat={mySeat} isAdmin={isAdmin} onJoined={refreshMe} />
       ) : (
-        <Game room={view} code={code} mySeat={mySeat} isAdmin={isAdmin} chat={chat} thinking={thinking} send={send} onChanged={refreshMe} />
+        <Game room={view} code={code} mySeat={mySeat} isAdmin={isAdmin} chat={chat} thinking={thinking} send={send} discs={discs} onChanged={refreshMe} />
       )}
     </div>
   );

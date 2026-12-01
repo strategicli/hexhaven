@@ -2,7 +2,16 @@ import { useState } from 'preact/hooks';
 import type { Hand } from '../../engine/index.ts';
 import { Icon } from './icons.tsx';
 
+/** Path to a picture in web/public/art. */
+export const art = (name: string) => `/art/${name}.webp`;
+
+/** Emoji per card kind, for plain-text places (rule sets add their cards here, see modules/index.ts). */
 export const ICON: Record<string, string> = { brick: '🧱', lumber: '🪵', wool: '🐑', grain: '🌾', ore: '⛰️' };
+/** Card kinds that have storybook art (the five resources); rule-set cards fall back to their emoji. */
+export const HAS_ART = new Set(['brick', 'lumber', 'wool', 'grain', 'ore']);
+/** A card's small picture (replaces the old emoji). Give `alt` where no word sits beside it. */
+export const ResIcon = ({ r, alt = '' }: { r: string; alt?: string }) =>
+  HAS_ART.has(r) ? <img class="res-img" src={art(`icon-${r}`)} alt={alt} width={24} height={24} /> : <span class="res-emoji" aria-label={alt || undefined}>{ICON[r] ?? '?'}</span>;
 export const LABEL: Record<string, string> = { brick: 'Brick', lumber: 'Lumber', wool: 'Wool', grain: 'Grain', ore: 'Ore' };
 export const RES_COLOR: Record<string, string> = { brick: '#b8532a', lumber: '#2d6a2d', wool: '#6fa84c', grain: '#b8891f', ore: '#6d6d78' };
 
@@ -27,8 +36,6 @@ export function tileName(h: { terrain: string; number: number | null } | undefin
 /** Turn the engine's log line into friendlier wording. `tile` is where the robber went, when known. */
 export function prettyLog(text: string, tile = ''): string {
   let t = text
-    .replace(/settlements/g, 'houses')
-    .replace(/settlement/g, 'house')
     .replace(/ — robber!$/, ': the robber is coming!')
     .replace(' — no production', ': nobody got anything')
     .replace(/ has no more roads to place$/, ' had nothing left to do on that step, so it was skipped')
@@ -55,7 +62,7 @@ export function Cost({ hand }: { hand: Hand }) {
         .map(([r, n]) => (
           <span key={r} class="cost-item" title={LABEL[r]}>
             {n}
-            {ICON[r]}
+            <ResIcon r={r} alt={LABEL[r]} />
           </span>
         ))}
     </span>

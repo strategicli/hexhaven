@@ -252,4 +252,36 @@ describe('computer players', () => {
     assert.equal((await rooms.view(host.code)).state!.winner, 0);
     assert.deepEqual(sink.calls, []);
   });
+
+  test('four seats: a view taken while the computers are mid-run never grows afterwards (the live stream diffs views by log length)', async () => {
+    const base = new SqliteStore(':memory:');
+    // Every store call takes a moment, like the real database, so another request can look in mid-run.
+    const slow = new Proxy(base, {
+      get(t, k) {
+        const v = (t as any)[k];
+        if (typeof v !== 'function') return v;
+        return async (...a: unknown[]) => {
+          await new Promise((r) => setTimeout(r, 5));
+          return v.apply(t, a);
+        };
+      },
+    }) as SqliteStore;
+    const rooms = new Rooms(slow);
+    const host = await oneHumanThreeBots(rooms);
+    await rooms.start(host.code, host.token, 7);
+    await rooms.command(host.code, host.token, legalCommands((await rooms.view(host.code)).state!, 0)[0]); // settlement
+    const held: { len: number; log: unknown[] }[] = [];
+    let done = false;
+    const watcher = (async () => {
+      while (!done) {
+        const v = await rooms.view(host.code);
+        held.push({ len: v.log.length, log: v.log });
+      }
+    })();
+    await rooms.command(host.code, host.token, legalCommands((await rooms.view(host.code)).state!, 0)[0]); // road: the computers play round one
+    done = true;
+    await watcher;
+    assert.ok(held.length > 3);
+    for (const h of held) assert.equal(h.log.length, h.len, 'a held view changed after it was handed out');
+  });
 });
