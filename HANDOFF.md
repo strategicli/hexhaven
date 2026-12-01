@@ -1,5 +1,10 @@
 # Hexhaven v2 upgrade: handoff
 
+## Advanced rules (branch `v3/custom-rules`)
+
+Done: base numbers (bank, deck per card, costs, piece limits, award minimums, setup cards, harbor ratios, VP, discard, bank ratio, friendly robber, off-turn trades) as `base.*` options (`engine/modules/baseOptions.ts`); every rule set's numbers as options marked `adv: true` (stored only when changed; `opt()` falls back to defaults so old games replay). Panel: `web/src/AdvancedRules.tsx` (lobby and Admin tab). Numbers marked `lock` change only before the game starts. Any advanced number makes the room humans-only (computers use the standard constants). `node scripts/sim.ts --games 150 --mix --wacky` exercises it.
+Not done: Consolation Prize has no numbers; "helper count" is the number of helpers face up; `engine/bots.ts` still reads the standard COSTS/PIECE_LIMITS.
+
 Running status of the rule-set upgrade (expansions, add-ons, catch-up rules). Keep it current:
 every agent updates its line when it starts and when it finishes.
 
