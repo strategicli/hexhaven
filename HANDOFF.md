@@ -23,7 +23,7 @@ Full rules and builder briefs: `docs/EXPANSIONS.md`. Art list: `docs/ART_NEEDED.
 |---|---|---|---|
 | A | Open Seas (`sea`) | `v2/sea` | stub only |
 | B | Keeps & Raiders (`knights`) | `v2/knights` | stub only |
-| C | Fisherfolk (`fish`), Oil Wells (`oil`) | `v2/fish-oil` | stub only |
+| C | Fisherfolk (`fish`), Oil Wells (`oil`) | `v2/fish-oil` | **done**: engine, tests, web UI (notes under Core requests) |
 | D | Gold River (`river`), Desert Caravans (`caravan`), Harbor Master (`harbor`) | `v2/river-caravan` | stub only |
 | E | Fortune Deck (`eventDeck`), Helping Hands (`helpers`), Consolation Prize (`consolation`), Underdog Coin (`charity`) | `v2/deck-catchup` | stub only |
 
@@ -79,4 +79,16 @@ hooks). Re-run `npm run sim:mods` after each merge: random mixes catch interacti
 
 ## Core requests (builders write here; the lead handles them)
 
-_None yet._
+**From workstream C (fish, oil).** One core bug, no core change needed to play. Notes for the lead and the other builders:
+
+0. **CORE BUG (please fix in `engine/game.ts`): the sim can hang forever.** `discardOptions` loops without end when a discard prompt asks for more cards than the player holds. The sim triggers this with `admin.setHand` during a 7's discard prompt (seed 1, `--mix`, game 130 with fish on; random, so any branch can hit it, and it freezes `npm run check`). Fix: in `decideAdmin` refuse `admin.setHand` while that seat has a discard prompt, or make `discardOptions` return `[]` when `handTotal(hand) < count`; better, clamp the prompt in `baseApply` on `admin.handSet`. Until then `fish` carries a small clamp in its `after` hook (`engine/modules/fish/index.ts`, marked "Workaround"); delete it once the core is fixed.
+
+1. **Keeps & Raiders reward (FSH-16, 7 fish).** With `knights` on, the 7-fish option is switched off ("Progress cards are not ready for fish yet"). The knights builder must say how to draw a progress card from a track of choice (an exported helper, or a hook on `fish.spent`). Without knights it draws a normal development card.
+2. **Metropolis immunity (OIL-13).** Oil reads `state.ext.knights.metropolis` as an object whose values have a `vertex` field and skips those cities. If knights stores it differently, change `immune()` in `engine/modules/oil/index.ts` (one line).
+3. **Walls on a flooded city.** The flood sets the building to a settlement. Knights should drop its own wall on every vertex in `oil.refined` field `disaster.reduced` (in its `after` hook).
+4. **House-piece limit versus the spec.** OIL-14 says the flood always works, but a player can hold 5 houses next to a city, and a 6th breaks the core limit the sim checks. Decision: such a city is spared, and a well with no reducible city is never picked. Knights will meet the same snag for raider losses (KNT-45).
+5. **The disaster is part of the `oil.refined` event** (field `disaster: { hex, reduced }`), not a separate `oil.disaster` event, so an undo or saved log can never stop between the refine and the flood. The spec's `oil.produced` is not an event: oil production rides in the `rolled` event like any card.
+6. **Free road** uses the core `roadBuilding` prompt with `left: 1`; `fish.spend` has no `edge` field.
+7. **Robber off the board** (`board.robber = ''`) works with every core path I found (production, `moveRobber`, the UI robber draw). The knights chase must check for `''`.
+8. **With Open Seas on,** fishing grounds use existing `sea` tiles and oil prefers `board.ext.sea.homeHexes` (SEA-2). Both fall back to the standard-board behaviour if the data is absent.
+9. **Screens not checked.** The web parts compile and bundle, but nobody has looked at them at 390 px or desktop width yet.

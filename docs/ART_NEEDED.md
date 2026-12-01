@@ -33,6 +33,8 @@ or screen), **Rule set**, **Stand-in now**, **Status** (needed / in progress / d
 | Raider ship + track | Longship moving along 7 steps toward the island | Panel | Keeps & Raiders | none yet | needed |
 | Bridge | Small wooden bridge on a river side | Board | Gold River | none yet | needed |
 | Camel | Camel seen from the side, neutral color | Board sides | Desert Caravans | none yet | needed |
+| Pollution meter | Six drops or smoke puffs that fill up toward the flood | Hand row | Oil Wells | text dots (●○) | needed |
+| Reserve token | Small vault chip, worth 1 point | Hand row, player row | Oil Wells | 🔒 and a number | needed |
 | Oil well | Small derrick or spring marker on a tile corner of a land tile | Board | Oil Wells | none yet | needed |
 | Island bonus token | Little flag or star marking a claimed island | Board / player row | Open Seas | none yet | needed |
 

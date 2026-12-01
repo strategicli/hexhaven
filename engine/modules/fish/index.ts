@@ -1,11 +1,340 @@
-// Fisherfolk (fish). Owner: workstream C. Rules: docs/EXPANSIONS.md "Fisherfolk".
-// Stub: fill in using the RulesModule API (engine/modules/api.ts).
+// Fisherfolk (fish). Rules: docs/EXPANSIONS.md "Fisherfolk" (FSH-1 .. FSH-18).
+// Fish are a private count (state.ext.fish.fish[seat]), not cards. The bag order lives in
+// board.ext.fish.bag (static, FSH-4); its draw index, discard pile, the old boot and the
+// counts live in state.ext.fish. Every draw is an event, so replay never re-rolls.
 
 import type { RulesModule } from '../api.ts';
+import { fail, isOn, needFree, ok, opt } from '../api.ts';
+import { buildGraph, hexCornerKeys, hexId, hexNeighbors } from '../../board.ts';
+import { shuffle, type Rng } from '../../rng.ts';
+import { handTotal, legalRoadSpots, pieceCount, victoryPoints } from '../../rules.ts';
+import { DEV_CARDS, PIECE_LIMITS, RESOURCES } from '../../types.ts';
+import type { Board, Command, GameEvent, GameState, Hex, ModCommand, Resource } from '../../types.ts';
+
+export type Token = 1 | 2 | 3 | 'boot';
+
+export interface FishState {
+  /** Current bag order; `idx` tokens are already drawn. */
+  bag: Token[];
+  idx: number;
+  /** Drawn fish tokens, waiting for the next reshuffle (never holds the boot). */
+  discard: (1 | 2 | 3)[];
+  /** Seat holding the old boot. */
+  boot: number | null;
+  /** Fish held, by seat. */
+  fish: number[];
+  /** Has the boot been given away this turn? */
+  passed: boolean;
+}
+
+export const GROUND_NUMBERS = [4, 5, 6, 8, 9, 10];
+export const LAKE_NUMBERS = [2, 3, 11, 12];
+/** Fish cost of each reward (FSH-16). */
+export const FISH_COST = { robber: 2, steal: 3, bank: 4, road: 5, devcard: 7 } as const;
+export type FishOption = keyof typeof FISH_COST;
+
+const BAG: Token[] = [...Array<Token>(11).fill(1), ...Array<Token>(10).fill(2), ...Array<Token>(8).fill(3), 'boot'];
+
+export const fishState = (s: { ext: Record<string, any> }): FishState => s.ext.fish;
+
+const NOT_LAND = new Set(['sea', 'fog', 'lake']);
+
+/** Corners of hex `h` that also touch land: FSH-1 "coastal corners". */
+function coastalCorners(board: Board, h: Hex): number {
+  const land = (id: string) => !NOT_LAND.has(board.hexes.find((x) => x.id === id)!.terrain);
+  return hexCornerKeys(h.q, h.r).filter((v) => board.vertices[v].hexes.some(land)).length;
+}
+
+function sharesCorner(a: Hex, b: Hex): boolean {
+  const ca = new Set(hexCornerKeys(a.q, a.r));
+  return hexCornerKeys(b.q, b.r).some((v) => ca.has(v));
+}
 
 export const fish: RulesModule = {
   id: 'fish',
   name: 'Fisherfolk',
   blurb: 'Fishing grounds and a lake give fish to spend on small favors.',
   group: 'addon',
+  options: { cap: { label: 'Most fish a player can keep (0 = no limit)', default: 0, min: 0, max: 30 } },
+
+  // ---- setup (FSH-1 .. FSH-4) ----
+  board(board, { rng }) {
+    let hexes = board.hexes;
+    let graph = { vertices: board.vertices, edges: board.edges };
+    const given = board.ext?.fish?.grounds as string[] | undefined;
+    let grounds: string[];
+    if (given) {
+      grounds = given.filter((id) => hexes.some((h) => h.id === id && h.terrain === 'sea'));
+    } else if (hexes.some((h) => h.terrain === 'sea')) {
+      // Open Seas: sea tiles touching at least 2 coastal corners, no two adjacent, up to 6.
+      const ok2 = shuffle(rng, hexes.filter((h) => h.terrain === 'sea' && coastalCorners(board, h) >= 2));
+      const picked: Hex[] = [];
+      for (const h of ok2) if (picked.length < 6 && !picked.some((p) => sharesCorner(p, h))) picked.push(h);
+      grounds = picked.length >= 4 ? picked.map((h) => h.id) : [];
+    } else {
+      // Standard board: one new frame tile per wedge, at distance 3 (not a corner of the frame).
+      const dirs = hexNeighbors(0, 0);
+      const added: Hex[] = [];
+      for (let k = 0; k < 6; k++) {
+        const [dq, dr] = dirs[k];
+        const [sq, sr] = dirs[(k + 2) % 6];
+        const spots = [1, 2].map((j) => [3 * dq + j * sq, 3 * dr + j * sr] as const)
+          .filter(([q, r]) => !hexes.some((h) => h.id === hexId(q, r)));
+        if (!spots.length) continue;
+        const [q, r] = spots[Math.floor(rng() * spots.length)];
+        added.push({ id: hexId(q, r), q, r, terrain: 'sea', number: null });
+      }
+      hexes = [...hexes, ...added];
+      graph = buildGraph(hexes);
+      grounds = added.map((h) => h.id);
+    }
+    // FSH-2: numbers, with 6 and 8 kept off shared corners (up to 50 tries).
+    let nums: number[] = [];
+    const gh = () => grounds.map((id) => hexes.find((h) => h.id === id)!);
+    for (let t = 0; t < 50; t++) {
+      nums = shuffle(rng, GROUND_NUMBERS).slice(0, grounds.length);
+      const red = gh().filter((_, i) => nums[i] === 6 || nums[i] === 8);
+      if (!red.some((a, i) => red.some((b, j) => i < j && sharesCorner(a, b)))) break;
+    }
+    // FSH-3: the lake replaces the desert with the most land neighbours (tie: lowest id).
+    const landNeighbours = (h: Hex) => hexNeighbors(h.q, h.r).filter(([q, r]) => {
+      const n = hexes.find((x) => x.id === hexId(q, r));
+      return n && !NOT_LAND.has(n.terrain);
+    }).length;
+    const desert = hexes.filter((h) => h.terrain === 'desert')
+      .sort((a, b) => landNeighbours(b) - landNeighbours(a) || (a.id < b.id ? -1 : 1))[0];
+    hexes = hexes.map((h) => {
+      const i = grounds.indexOf(h.id);
+      if (i >= 0) return { ...h, number: nums[i] };
+      if (desert && h.id === desert.id) return { ...h, terrain: 'lake', number: null };
+      return h;
+    });
+    return {
+      ...board,
+      ...graph,
+      hexes,
+      ext: { ...board.ext, fish: { grounds, lake: desert?.id ?? null, lakeNumbers: desert ? LAKE_NUMBERS : [], bag: shuffle(rng, BAG) } },
+    };
+  },
+
+  init(s) {
+    s.ext.fish = { bag: [...s.board.ext!.fish.bag], idx: 0, discard: [], boot: null, fish: s.players.map(() => 0), passed: false } satisfies FishState;
+  },
+
+  // ---- rolls: FSH-10 .. FSH-13 ----
+  afterRoll(state, rng) {
+    const total = state.dice?.total ?? 0;
+    const { grounds, lake, lakeNumbers } = state.board.ext!.fish as { grounds: string[]; lake: string | null; lakeNumbers: number[] };
+    const tiles = grounds.filter((id) => state.board.hexes.find((h) => h.id === id)!.number === total);
+    if (lake && lakeNumbers.includes(total)) tiles.push(lake);
+    const draws: Record<number, number> = {};
+    for (const id of tiles) {
+      if (id === state.board.robber) continue;
+      for (const [vid, v] of Object.entries(state.board.vertices)) {
+        const b = state.buildings[vid];
+        if (b && v.hexes.includes(id)) draws[b.owner] = (draws[b.owner] ?? 0) + (b.kind === 'city' ? 2 : 1);
+      }
+    }
+    const x = fishState(state);
+    let bag = x.bag;
+    let idx = x.idx;
+    let discard = [...x.discard];
+    const out: GameEvent[] = [];
+    const n = state.players.length;
+    for (let i = 0; i < n; i++) {
+      const seat = (state.current + i) % n;
+      for (let d = 0; d < (draws[seat] ?? 0); d++) {
+        for (;;) {
+          let reshuffled: Token[] | undefined;
+          if (idx >= bag.length) {
+            if (!discard.length) break; // cannot happen: 30 tokens, the boot is the only one kept out
+            bag = shuffle(rng, discard);
+            discard = [];
+            idx = 0;
+            reshuffled = bag;
+          }
+          const token = bag[idx++];
+          out.push({ type: 'fish.drawn', seat, token, ...(reshuffled ? { bag: reshuffled } : {}) });
+          if (token === 'boot') continue; // FSH-13: draw again
+          discard.push(token);
+          break;
+        }
+      }
+    }
+    return out;
+  },
+
+  victoryTarget: (state, seat, target) => (fishState(state).boot === seat ? target + 1 : target),
+
+  // ---- commands ----
+  decide(state, seat, cmd, rng) {
+    const bad = problem(state, seat, cmd);
+    if (bad) return fail(bad);
+    const c = cmd as ModCommand;
+    if (cmd.type === 'fish.passBoot') return ok({ type: 'fish.bootPassed', from: seat, to: c.target });
+    const option = c.option as FishOption;
+    const cost = FISH_COST[option];
+    const spent = (detail: Record<string, unknown> = {}): GameEvent => ({ type: 'fish.spent', seat, option, cost, detail });
+    switch (option) {
+      case 'robber':
+        return ok(spent(), { type: 'fish.robberSent', seat });
+      case 'steal': {
+        const victim = c.target as number;
+        const cards = Object.entries(state.players[victim].hand).flatMap(([k, n]) => Array<string>(n).fill(k));
+        const card = cards[Math.floor(rng() * cards.length)] as Resource; // may be a module card (oil); the base event type is narrower
+        return ok(spent({ target: victim }), { type: 'stolen', seat, victim, card });
+      }
+      case 'bank':
+        return ok(spent({ resource: c.resource }));
+      case 'road':
+        return ok(spent());
+      case 'devcard': {
+        const deck = DEV_CARDS.flatMap((c) => Array<string>(state.devDeck[c]).fill(c));
+        return ok(spent({ card: deck[Math.floor(rng() * deck.length)] }));
+      }
+    }
+  },
+
+  apply(s, e) {
+    const x = fishState(s);
+    switch (e.type) {
+      case 'fish.drawn': {
+        const seat = e.seat as number;
+        if (e.bag) {
+          x.bag = e.bag as Token[];
+          x.idx = 0;
+          x.discard = [];
+        }
+        const token = x.bag[x.idx++];
+        if (token === 'boot') x.boot = seat;
+        else {
+          x.fish[seat] += token;
+          x.discard.push(token);
+        }
+        break;
+      }
+      case 'fish.spent': {
+        const seat = e.seat as number;
+        const detail = e.detail as { resource?: string; card?: keyof GameState['devDeck'] };
+        x.fish[seat] -= e.cost as number;
+        const p = s.players[seat];
+        if (e.option === 'bank') {
+          p.hand[detail.resource!]++;
+          s.bank[detail.resource!]--;
+        } else if (e.option === 'road') {
+          s.pending.push({ kind: 'roadBuilding', seat, left: 1 });
+        } else if (e.option === 'devcard') {
+          s.devDeck[detail.card!]--;
+          p.dev[detail.card!]++;
+          p.devNew[detail.card!]++;
+        }
+        break;
+      }
+      case 'fish.robberSent':
+        s.board = { ...s.board, robber: '' };
+        break;
+      case 'fish.bootPassed':
+        x.boot = e.to as number;
+        x.passed = true;
+        break;
+    }
+  },
+
+  // FSH-17 cap and the once-per-turn boot pass reset at the end of a turn.
+  after(s, e) {
+    // Workaround for a core hang (see HANDOFF core request 1): an admin hand edit during a discard prompt can leave
+    // "discard 6" for a 5-card hand, and the core's discard suggester then loops forever. Clamp the prompt.
+    if (e.type === 'admin.handSet') {
+      for (const p of s.pending) if (p.kind === 'discard' && p.seat === e.seat) p.count = Math.min(p.count, handTotal(s.players[e.seat as number].hand));
+    }
+    if (e.type !== 'turnEnded' && e.type !== 'admin.currentSet') return;
+    const x = fishState(s);
+    x.passed = false;
+    const cap = opt<number>(s, 'fish', 'cap') || 0;
+    if (cap > 0 && e.type === 'turnEnded') x.fish[e.seat as number] = Math.min(x.fish[e.seat as number], cap);
+  },
+
+  legal(state, seat) {
+    if (needFree(state, seat)) return [];
+    const others = state.players.map((p) => p.seat).filter((t) => t !== seat);
+    const cands: Command[] = [
+      { type: 'fish.spend', option: 'robber' },
+      ...others.map((target) => ({ type: 'fish.spend', option: 'steal', target }) as Command),
+      ...RESOURCES.map((resource) => ({ type: 'fish.spend', option: 'bank', resource }) as Command),
+      { type: 'fish.spend', option: 'road' },
+      { type: 'fish.spend', option: 'devcard' },
+      ...others.map((target) => ({ type: 'fish.passBoot', target }) as Command),
+    ];
+    return cands.filter((c) => !problem(state, seat, c));
+  },
+
+  describe(e, before) {
+    const name = (seat: unknown) => before?.players[seat as number]?.name ?? `Seat ${(seat as number) + 1}`;
+    switch (e.type) {
+      case 'fish.drawn':
+        return e.token === 'boot'
+          ? `${name(e.seat)} pulled up the old boot`
+          : `${name(e.seat)} hauled in ${e.token} fish${e.bag ? ' (the bag was refilled)' : ''}`;
+      case 'fish.spent': {
+        const d = e.detail as { target?: number; resource?: string };
+        const what: Record<string, string> = {
+          robber: 'send the robber away',
+          steal: `steal a card from ${name(d.target)}`,
+          bank: `take 1 ${d.resource} from the bank`,
+          road: 'build a free road',
+          devcard: 'take a development card',
+        };
+        return `${name(e.seat)} spent ${e.cost} fish to ${what[e.option as string]}`;
+      }
+      case 'fish.bootPassed':
+        return `${name(e.from)} gave the old boot to ${name(e.to)}`;
+      case 'fish.robberSent':
+        return 'The robber left the board';
+      default:
+        return e.type;
+    }
+  },
+
+  check(state) {
+    const x = fishState(state);
+    if (x.fish.some((f) => !Number.isInteger(f) || f < 0)) return 'negative fish';
+    if (x.discard.includes('boot' as never)) return 'boot in the discard pile';
+    const held = x.boot === null ? 0 : 1;
+    if (x.bag.length - x.idx + x.discard.length + held !== 30) return 'fish tokens lost';
+    return null;
+  },
 };
+
+/** Why `seat` cannot do this fish command right now, or null if it is fine. */
+function problem(state: GameState, seat: number, cmd: Command): string | null {
+  const c = cmd as ModCommand;
+  const bad = needFree(state, seat);
+  if (bad) return bad;
+  const x = fishState(state);
+  const other = (t: unknown) => Number.isInteger(t) && t !== seat && !!state.players[t as number];
+  if (c.type === 'fish.passBoot') {
+    if (x.boot !== seat) return "You don't have the old boot";
+    if (x.passed) return 'You already gave the boot away this turn';
+    if (!other(c.target)) return 'Pick another player';
+    if (victoryPoints(state, c.target as number) < victoryPoints(state, seat)) return 'The boot only goes to a player with at least as many points as you';
+    return null;
+  }
+  if (c.type !== 'fish.spend') return 'Unknown fish command';
+  const option = c.option as FishOption;
+  const cost = FISH_COST[option];
+  if (!cost) return 'Pick something to spend fish on';
+  if (x.fish[seat] < cost) return `You need ${cost} fish`;
+  switch (option) {
+    case 'robber':
+      return state.board.robber === '' ? 'The robber is already away' : null;
+    case 'steal':
+      return !other(c.target) || handTotal(state.players[c.target as number].hand) === 0 ? 'Pick a player who has cards' : null;
+    case 'bank':
+      return !(RESOURCES as readonly unknown[]).includes(c.resource) || state.bank[c.resource as string] < 1 ? 'The bank has none of that' : null;
+    case 'road':
+      return pieceCount(state, seat).road >= PIECE_LIMITS.road || legalRoadSpots(state, seat).length === 0 ? 'There is nowhere to build a road' : null;
+    case 'devcard':
+      if (isOn(state, 'knights')) return 'Progress cards are not ready for fish yet';
+      return DEV_CARDS.every((d) => state.devDeck[d] === 0) ? 'The development deck is empty' : null;
+  }
+}
