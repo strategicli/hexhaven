@@ -10,8 +10,10 @@ const OUT = process.env.SIX_SHOTS ?? 'C:/dev/_scratch/hexhaven-six-shots';
 async function placeFirst(page: Page, kind: 'vertex' | 'edge'): Promise<boolean> {
   const spot = page.locator(`[data-testid^="${kind}-"]`).first();
   if (!(await spot.count())) return false;
-  await spot.dispatchEvent('click');
-  await page.getByTestId('confirm-place').click();
+  await spot.dispatchEvent('click').catch(() => {}); // the board may have changed under us: just try again next round
+  const ok = page.getByTestId('confirm-place');
+  if (!(await ok.waitFor({ timeout: 1500 }).then(() => true, () => false))) return false;
+  await ok.click();
   return true;
 }
 
@@ -44,16 +46,17 @@ test('six players: lobby, big board, Special Building Phase with computers', asy
     else if ((await page.getByTestId('primary-button').count()) && (await page.getByTestId('primary-button').isEnabled())) {
       const label = (await page.getByTestId('primary-button').textContent()) ?? '';
       if (/Roll/.test(label)) await page.getByTestId('primary-button').click();
-      else if (/End turn/.test(label)) {
-        await shot('six-board');
-        await page.getByTestId('primary-button').click();
-      }
+      else if (/End turn/.test(label)) await page.getByTestId('primary-button').click();
     }
     await page.waitForTimeout(200);
   }
   await expect(page.getByTestId('sbp-box')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('sbp-box')).toContainText('Special Building Phase');
   await expect(page.getByTestId('players').locator('li')).toHaveCount(6);
+  await expect(page.locator('svg.board polygon.hex')).toHaveCount(30);
+  await shot('six-board');
+  // Wait for my own slot: the box then has a big Pass button.
+  await expect(page.getByTestId('sbp-pass')).toBeVisible({ timeout: 180_000 });
   await shot('special-building');
   // No trading during the phase.
   await page.getByTestId('tab-trade').click();
@@ -68,6 +71,7 @@ test('six players: an Open Seas map with five or six crews', async ({ page, requ
   await page.goto('/');
   await page.getByTestId('player-name').fill('Tester');
   await page.getByTestId('create-game').click();
+  await page.waitForURL(/\/r\//);
   const code = page.url().split('/r/')[1].split(/[?#]/)[0];
   for (let i = 1; i < 6; i++) {
     const res = await request.post(`/api/rooms/${code}/join`, { data: { playerName: `Crew ${i}` } });
