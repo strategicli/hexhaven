@@ -14,20 +14,21 @@ import {
   activeModules,
   cardKinds,
   cardTotals,
-  COSTS,
+  baseCost,
+  baseOpt,
+  limits,
+  BASE_OPTIONS,
+  optionSpecs,
+  baseDefault,
   canAfford,
   createGameEvent,
   DEV_CARDS,
-  DEV_DECK,
-  DEV_DECK_BIG,
-  isBig,
   decide,
   handTotal,
   legalCommands,
   legalSettlementSpots,
   longestRoadLength,
   makeRng,
-  PIECE_LIMITS,
   pieceCount,
   replay,
   RESOURCES,
@@ -53,7 +54,8 @@ const { values } = parseArgs({
     seed: { type: 'string', default: '1' },
     'replay-every': { type: 'string', default: '40' },
     modules: { type: 'string', default: '' },
-    mix: { type: 'boolean', default: false },
+    mix: { type: "boolean", default: false },
+    wacky: { type: "boolean", default: false }, // randomize advanced rule numbers (bank, deck, costs, limits, rule-set numbers)
     players: { type: 'string', default: '2-6' },
     'max-failures': { type: 'string', default: '3' },
     only: { type: 'string', default: '' }, // debug: play just this game number (writes _sim-fail.json on failure)
@@ -76,10 +78,24 @@ let failures = 0;
 const stats: Record<string, number> = {};
 const bump = (k: string) => (stats[k] = (stats[k] ?? 0) + 1);
 
+const DEV_KEY: Record<string, string> = { knight: 'devKnight', vp: 'devVp', roadBuilding: 'devRoadBuilding', yearOfPlenty: 'devYearOfPlenty', monopoly: 'devMonopoly' };
+/** Dev cards that exist in this game: the advanced setting, else the standard deck for the table size. */
+function expectedDeck(state: GameState): Record<string, number> {
+  return Object.fromEntries(DEV_CARDS.map((c) => [c, (state.rules.options?.[`base.${DEV_KEY[c]}`] as number | undefined) ?? baseDefault(DEV_KEY[c], state.players.length)]));
+}
+
+/** --wacky: a random advanced value. Mostly near the standard one (games still finish), now and then anywhere in range. */
+function wackyValue(rng: Rng, o: { min?: number; max?: number }, std: number): number {
+  const lo = o.min ?? 0;
+  const hi = o.max ?? 10;
+  if (rng() < 0.2) return lo + Math.floor(rng() * (hi - lo + 1));
+  return Math.min(hi, Math.max(lo, std + Math.floor(rng() * 5) - 2));
+}
+
 function check(state: GameState, log: GameEvent[], ctx: string): void {
   if (state.seq !== log.length) throw new Error(`${ctx}: seq ${state.seq} != log ${log.length}`);
   const totals = cardTotals(state.rules, state.players.length);
-  const deck = isBig(state.players.length) ? DEV_DECK_BIG : DEV_DECK;
+  const deck = expectedDeck(state);
   for (const r of cardKinds(state)) {
     const held = state.players.reduce((a, p) => a + p.hand[r], 0);
     if (held + state.bank[r] !== totals[r]) throw new Error(`${ctx}: ${r} not conserved`);
@@ -98,10 +114,10 @@ function check(state: GameState, log: GameEvent[], ctx: string): void {
     }
     devTotal += inPlay;
   }
-  if (devTotal !== (isBig(state.players.length) ? 34 : 25)) throw new Error(`${ctx}: deck is the wrong size`);
+  if (devTotal !== DEV_CARDS.reduce((a, c) => a + deck[c], 0)) throw new Error(`${ctx}: deck is the wrong size`);
   for (const p of state.players) {
     const c = pieceCount(state, p.seat);
-    if (c.road > PIECE_LIMITS.road || c.settlement > PIECE_LIMITS.settlement || c.city > PIECE_LIMITS.city) {
+    if (c.road > limits(state).road || c.settlement > limits(state).settlement || c.city > limits(state).city) {
       throw new Error(`${ctx}: piece limit broken by seat ${p.seat}`);
     }
   }
@@ -109,12 +125,12 @@ function check(state: GameState, log: GameEvent[], ctx: string): void {
   if (!/Built|Moved|Removed|Lost|Placed|Displaced|undo|handSet/.test(ctx) && log.length % 16 !== 0) return checkEnd(state, ctx);
   const lens = state.players.map((p) => longestRoadLength(state, p.seat));
   const maxLen = Math.max(...lens);
-  if (state.longestRoad !== null && (lens[state.longestRoad] < 5 || lens[state.longestRoad] < maxLen)) throw new Error(`${ctx}: bad longest road holder`);
-  if (state.longestRoad === null && lens.filter((l) => l === maxLen && l >= 5).length === 1) throw new Error(`${ctx}: longest road unclaimed`);
+  if (state.longestRoad !== null && (lens[state.longestRoad] < baseOpt(state, "longestRoad") || lens[state.longestRoad] < maxLen)) throw new Error(`${ctx}: bad longest road holder`);
+  if (state.longestRoad === null && lens.filter((l) => l === maxLen && l >= baseOpt(state, "longestRoad")).length === 1) throw new Error(`${ctx}: longest road unclaimed`);
   const knights = state.players.map((p) => p.played.knight);
   const maxK = Math.max(...knights);
-  if (state.largestArmy !== null && (knights[state.largestArmy] < 3 || knights[state.largestArmy] < maxK)) throw new Error(`${ctx}: bad largest army holder`);
-  if (state.largestArmy === null && maxK >= 3) throw new Error(`${ctx}: largest army unclaimed`);
+  if (state.largestArmy !== null && (knights[state.largestArmy] < baseOpt(state, "largestArmy") || knights[state.largestArmy] < maxK)) throw new Error(`${ctx}: bad largest army holder`);
+  if (state.largestArmy === null && maxK >= baseOpt(state, "largestArmy")) throw new Error(`${ctx}: largest army unclaimed`);
   checkEnd(state, ctx);
 }
 
@@ -155,7 +171,7 @@ function botMove(state: GameState, seat: number, rng: Rng): Command {
   const roads = of('placeRoad');
   if (roads.length && (spots === 0 || rng() < 0.3) && rng() < 0.8) return pickOne(rng, roads);
   // Bank trade toward the thing we want most.
-  const target = Object.values(state.buildings).some((b) => b.owner === seat && b.kind === 'settlement') ? COSTS.city : COSTS.settlement;
+  const target = Object.values(state.buildings).some((b) => b.owner === seat && b.kind === 'settlement') ? baseCost(state, "city") : baseCost(state, "settlement");
   const missing: string[] = RESOURCES.filter((r) => (p.hand[r] ?? 0) < (target[r] ?? 0));
   const trades = of('bankTrade').filter((c) => c.type === 'bankTrade' && missing.includes(c.get) && p.hand[c.give] - tradeRatio(state, seat, c.give) >= (target[c.give] ?? 0));
   if (trades.length && rng() < 0.7) return pickOne(rng, trades);
@@ -223,9 +239,18 @@ for (let g = 0; g < games; g++) {
   const options: Record<string, boolean | number> = {};
   for (const m of activeModules({ modules })) {
     for (const [k, o] of Object.entries(m.options ?? {})) {
-      if (rng() >= 1 / 3) continue;
+      if (o.adv || rng() >= 1 / 3) continue;
       options[`${m.id}.${k}`] = typeof o.default === 'boolean' ? !o.default : (o.min ?? 0) + Math.floor(rng() * ((o.max ?? 10) - (o.min ?? 0) + 1));
     }
+  }
+  if (values.wacky) {
+    // Advanced numbers: each one changed about one time in six (base game and the rule sets that are on).
+    const adv = [...Object.entries(BASE_OPTIONS).map(([k, o]) => [`base.${k}`, o, baseDefault(k, players)] as const), ...activeModules({ modules }).flatMap((m) => Object.entries(m.options ?? {}).filter(([, o]) => o.adv).map(([k, o]) => [`${m.id}.${k}`, o, o.default as number] as const))];
+    for (const [key, o, std] of adv) if (rng() < 1 / 6) options[key] = wackyValue(rng, o, std);
+    if (rng() < 0.3) rules.victoryPoints = 3 + Math.floor(rng() * 14);
+    if (rng() < 0.2) rules.discardLimit = 2 + Math.floor(rng() * 12);
+    if (rng() < 0.2) rules.bankRatio = 2 + Math.floor(rng() * 5);
+    bump("wacky");
   }
   if (Object.keys(options).length) rules.options = options;
   for (const m of modules) bump(`mod:${m}`);
@@ -280,6 +305,20 @@ for (let g = 0; g < games; g++) {
         check(state, log, `${ctx()} (undo)`);
         bump('undo');
         continue;
+      } else if (values.wacky && state.phase === 'main' && roll >= 0.035 && roll < 0.045) {
+        // Mid-game admin change of an advanced number: locked ones are refused politely, the rest take effect and are logged.
+        const specs = optionSpecs(activeModules(state.rules));
+        const keys = Object.keys(specs).filter((k) => specs[k].adv);
+        const key = pickOne(rng, keys);
+        const spec = specs[key];
+        const value = wackyValue(rng, spec, spec.default as number);
+        const cmd: AdminCommand = { type: 'admin.setRules', rules: { options: { [key]: value } } };
+        const res = decide(state, { kind: 'admin', seat: 0 }, cmd, rng);
+        const same = (state.rules.options?.[key] ?? (key.startsWith('base.') ? baseOpt(state, key.slice(5)) : spec.default)) === value;
+        if (spec.lock && !same && res.ok) throw new Error(`${ctx()}: locked rule ${key} was changed mid-game`);
+        if (!spec.lock && !res.ok && !same) throw new Error(`${ctx()}: ${key}=${value} refused: ${res.error}`);
+        if (res.ok) run({ kind: 'admin', seat: 0 }, cmd, true);
+        bump(res.ok ? 'rule changed mid-game' : 'rule change refused');
       } else if (state.phase === 'main' && state.hasRolled && !state.sbp && !state.pending.length && roll < 0.12) {
         randomTrade(state, rng, run);
         continue;
@@ -311,4 +350,4 @@ console.log(`sim: ${won}/${games} games reached a winner, ${failures} invariant 
 const modStats = Object.keys(stats).filter((k) => (k.includes('.') && !k.startsWith('admin.')) || k.startsWith('mod:')).sort();
 if (modStats.length) console.log(`  rule sets: ${modStats.map((k) => `${k} ${stats[k]}`).join(', ')}`);
 console.log(`  coverage: ${['rolled', 'settlementBuilt', 'cityBuilt', 'devBought', 'devPlayed', 'robberMoved', 'stolen', 'discarded', 'bankTraded', 'trade completed', 'trade countered', 'undo'].map((k) => `${k} ${stats[k] ?? 0}`).join(', ')}`);
-process.exit(won === games && failures === 0 ? 0 : 1);
+process.exit(failures === 0 && (values.wacky || won === games) ? 0 : 1); // wacky numbers may make a game too long to finish: only broken rules fail the run

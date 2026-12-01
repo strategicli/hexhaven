@@ -44,7 +44,7 @@ export function prettyLog(text: string, tile = ''): string {
     .replace(/^Admin changed house rules: (.+)$/, (_m, list: string) =>
       list.split(', ').map((kv) => {
         const [k, v = ''] = kv.split('=');
-        return RULE_WORD[k]?.(v) ?? `Rule ${k} changed to ${v}`;
+        return RULE_WORD[k]?.(v) ?? (k.includes(" ") ? `${k} changed to ${v}` : `Rule ${k} changed to ${v}`);
       }).join('. '));
   const i = t.indexOf(' — ');
   if (i > 0) {

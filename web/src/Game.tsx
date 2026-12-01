@@ -1,7 +1,9 @@
-import type { ComponentChildren } from 'preact';
+import type { ComponentChildren } from "preact";
+import { AdvancedRules, resetPatch } from "./AdvancedRules.tsx";
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   COSTS,
+  type AdminCommand,
   RESOURCES,
   canAfford,
   cardKinds,
@@ -843,6 +845,9 @@ function Admin({ code, room }: { code: string; room: RoomView }) {
         <input type="number" min={3} max={30} value={pts} aria-label="Points to win"
           onInput={(e) => setPts(e.currentTarget.value)} onBlur={commitPts} onKeyDown={(e) => e.key === 'Enter' && commitPts()} />
       </div>
+      <AdvancedRules rules={state.rules} players={state.players.length} started
+        set={(kind, key, value, std) => run(() => api.command(code, { type: "admin.setRules", rules: kind === "field" ? { [key]: value ?? std } : { options: { [key]: (value ?? std) as number } } } as AdminCommand))}
+        reset={() => run(() => api.command(code, { type: "admin.setRules", rules: resetPatch(state.rules, state.players.length) }))} />
       <a class="button" href={api.exportUrl(code)} download><Icon name="download" /> Save the game</a>
       <Err text={err} />
       <p class="muted small">More admin tools arrive later.</p>

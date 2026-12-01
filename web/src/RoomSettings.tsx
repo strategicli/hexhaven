@@ -5,8 +5,12 @@
 import { useState } from 'preact/hooks';
 import { MODULES, SCENARIOS, type HouseRules, type ModuleId } from '../../engine/index.ts';
 import { api, type RoomView } from './api.ts';
-import { Icon } from './icons.tsx';
+import { Icon } from "./icons.tsx";
+import { AdvancedRules, changedCount } from "./AdvancedRules.tsx";
 import { Err, useRun } from './util.tsx';
+
+/** Every advanced rule-set number (shown in the Advanced rules panel, not beside the rule set). */
+const advKeys = new Set(MODULES.flatMap((m) => Object.entries(m.options ?? {}).filter(([, o]) => o.adv).map(([k]) => `${m.id}.${k}`)));
 
 const GROUPS = [
   { group: 'expansion', title: 'Expansions' },
@@ -38,6 +42,28 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
   };
   const boards = Object.values(SCENARIOS).filter((sc) => (sc.requires ?? []).every((m) => on.includes(m)));
   const seated = room.seats.length;
+  const setAdv = (kind: "field" | "option", key: string, value: number | boolean | undefined) => {
+    const next: Partial<HouseRules> = { ...rules };
+    if (kind === "field") {
+      if (value === undefined) delete (next as Record<string, unknown>)[key];
+      else (next as Record<string, unknown>)[key] = value;
+    } else {
+      const o = { ...rules.options };
+      if (value === undefined) delete o[key];
+      else o[key] = value;
+      if (Object.keys(o).length) next.options = o;
+      else delete next.options;
+    }
+    save(next);
+  };
+  const resetAdv = () => {
+    const next: Partial<HouseRules> = { ...rules };
+    for (const k of ["victoryPoints", "discardLimit", "bankRatio", "friendlyRobber", "tradeBetweenNonCurrent"] as const) delete next[k];
+    const keep = Object.entries(rules.options ?? {}).filter(([k]) => !k.startsWith("base.") && !advKeys.has(k));
+    if (keep.length) next.options = Object.fromEntries(keep);
+    else delete next.options;
+    save(next);
+  };
   const big = seated >= 5;
 
   if (!isAdmin) {
@@ -47,6 +73,7 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
         <h3><Icon name="cards" /> Game rules</h3>
         <p class="small">{names.length ? names.join(', ') : 'Base game'}{rules.scenario ? ` on ${SCENARIOS[rules.scenario]?.name ?? rules.scenario}` : ''}</p>
         {big && <p class="small muted">{rules.specialBuild === false ? 'No Special Building Phase.' : 'Special Building Phase: after each turn the others may build or buy.'}</p>}
+        {changedCount(rules, seated) > 0 && <p class="small" data-testid="adv-summary">Advanced rules changed: {changedCount(rules, seated)}</p>}
         <p class="small muted">{rules.turnOrderRoll === false ? 'Players take turns in seat order.' : 'Everyone rolls the dice to decide who goes first.'}</p>
       </div>
     );
@@ -102,7 +129,7 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
                   <input type="checkbox" data-testid={`rule-${id}`} checked={checked} disabled={hasBots} onChange={() => toggle(id)} />
                   <span><b>{m.name}</b> <span class="muted small">{m.blurb}</span></span>
                 </label>
-                {checked && Object.entries(m.options ?? {}).map(([k, o]) => {
+                {checked && Object.entries(m.options ?? {}).filter(([, o]) => !o.adv).map(([k, o]) => {
                   const key = `${id}.${k}`;
                   const v = rules.options?.[key] ?? o.default;
                   return typeof o.default === 'boolean' ? (
@@ -131,6 +158,7 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
           </select>
         </label>
       )}
+      <AdvancedRules rules={rules} players={Math.max(seated, 2)} started={false} set={setAdv} reset={resetAdv} />
       {warnings(on, rules.scenario, seated).map((w) => <p key={w} class="small warn" data-testid="rules-warning">⚠️ {w}</p>)}
       <Err text={err} />
     </div>

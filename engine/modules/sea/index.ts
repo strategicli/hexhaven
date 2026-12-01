@@ -111,7 +111,7 @@ export const sea: RulesModule = {
     setupGold: { label: 'Gold found under fog during setup gives a resource pick', default: false },
     shipLumber: { label: "Ship: lumber", default: 1, min: 0, max: 9, adv: true, group: "Open Seas" },
     shipWool: { label: "Ship: wool", default: 1, min: 0, max: 9, adv: true, group: "Open Seas" },
-    maxShips: { label: "Ships per player", default: 15, min: 1, max: 60, adv: true, group: "Open Seas" },
+    maxShips: { label: "Ships per player", default: 15, min: 1, max: 60, adv: true, lock: true, group: "Open Seas" },
     islandBonus: { label: "Points for discovering a new island", default: 1, min: 0, max: 5, adv: true, group: "Open Seas" },
   },
 

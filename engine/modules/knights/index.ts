@@ -120,7 +120,7 @@ export const knights: RulesModule = {
     'bank.coin': { label: 'Coin in the bank', default: 12, bigDefault: 18, min: 3, max: 99, adv: true, lock: true, group: 'Trade goods and points' },
     metroVp: { label: 'Points for a metropolis', default: 2, min: 0, max: 9, adv: true, group: 'Trade goods and points' },
     wallBonus: { label: 'Extra cards kept on a 7 per city wall', default: 2, min: 0, max: 9, adv: true, group: 'Trade goods and points' },
-    raiderAt: { label: 'Raider ship steps before an attack', default: 7, min: 3, max: 20, adv: true, group: 'Raiders and costs' },
+    raiderAt: { label: 'Raider ship steps before an attack', default: 7, min: 3, max: 20, adv: true, lock: true, group: 'Raiders and costs' },
     knightWool: { label: 'Knight (and promotion): wool', default: 1, min: 0, max: 9, adv: true, group: 'Raiders and costs' },
     knightOre: { label: 'Knight (and promotion): ore', default: 1, min: 0, max: 9, adv: true, group: 'Raiders and costs' },
     activateGrain: { label: 'Waking a knight: grain', default: 1, min: 0, max: 9, adv: true, group: 'Raiders and costs' },

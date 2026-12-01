@@ -361,7 +361,7 @@ export const fish: RulesModule = {
     if (x.fish.some((f) => !Number.isInteger(f) || f < 0)) return 'negative fish';
     if (x.discard.includes('boot' as never)) return 'boot in the discard pile';
     const held = x.boot === null ? 0 : 1;
-    if (x.bag.length - x.idx + x.discard.length + held !== 30) return 'fish tokens lost';
+    if (x.bag.length - x.idx + x.discard.length + held !== bagOf(state.rules).length) return 'fish tokens lost';
     return null;
   },
 };

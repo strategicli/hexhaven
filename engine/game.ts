@@ -1144,7 +1144,7 @@ function baseDescribe(event: BaseEvent, before: GameState | null): string {
           const was = (before?.rules.options ?? {}) as Record<string, boolean | number>;
           return Object.entries(v as Record<string, boolean | number>)
             .filter(([ok, nv]) => was[ok] !== nv)
-            .map(([ok, nv]) => `${specs[ok]?.label ?? ok} = ${typeof nv === 'boolean' ? (nv ? 'on' : 'off') : nv}`);
+            .map(([ok, nv]) => `${specs[ok]?.label ?? ok}=${typeof nv === 'boolean' ? (nv ? 'on' : 'off') : nv}`);
         })
         .join(', ')}`;
     case 'admin.currentSet':
