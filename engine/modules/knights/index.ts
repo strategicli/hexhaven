@@ -15,6 +15,7 @@ import {
   COMMODITIES, MAX_WALLS, TERRAIN_COMMODITY, TRACKS, TRACK_COMMODITY, TRACK_NAME, ABILITY_NAME,
   HIDDEN, takeCard, citiesOf, hexById, ks, metroEligible, moduleVp, wallSpots, mine, dropPrompt as drop, sample, type KState, type Track,
 } from './state.ts';
+import { knightsBot } from './bot.ts';
 import { CHEAP_CITY, answerApply, answerDecide, cardsDescribe, cardsLegal, playApply, playDecide } from './cards.ts';
 
 const DEV_COMMANDS = new Set(['buyDevCard', 'playKnight', 'playRoadBuilding', 'playYearOfPlenty', 'playMonopoly']);
@@ -140,6 +141,7 @@ export const knights: RulesModule = {
     ),
   },
   rules: { victoryPoints: 13 },
+  bot: knightsBot,
   cards: { paper: 12, cloth: 12, coin: 12 },
 
   // KNT-2: shuffle the three progress decks at board time.
