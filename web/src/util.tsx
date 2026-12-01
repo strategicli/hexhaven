@@ -13,6 +13,7 @@ const RULE_WORD: Record<string, (v: string) => string> = {
   friendlyRobber: (v) => `Friendly robber turned ${v === 'true' ? 'on' : 'off'}`,
   balancedSixEight: (v) => `Keep 6s and 8s apart turned ${v === 'true' ? 'on' : 'off'}`,
   tradeBetweenNonCurrent: (v) => `Trading off-turn turned ${v === 'true' ? 'on' : 'off'}`,
+  gentleStart: (v) => `Gentle start turned ${v === 'true' ? 'on' : 'off'}`,
   bankRatio: (v) => `Bank trades now cost ${v} for 1`,
 };
 

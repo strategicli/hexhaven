@@ -101,6 +101,7 @@ function check(state: GameState, log: GameEvent[], ctx: string): void {
   const maxK = Math.max(...knights);
   if (state.largestArmy !== null && (knights[state.largestArmy] < 3 || knights[state.largestArmy] < maxK)) throw new Error(`${ctx}: bad largest army holder`);
   if (state.largestArmy === null && maxK >= 3) throw new Error(`${ctx}: largest army unclaimed`);
+  if (state.order && [...state.order].sort().join() !== state.players.map((p) => p.seat).join()) throw new Error(`${ctx}: bad turn order`);
   if (state.current < 0 || state.current >= state.players.length) throw new Error(`${ctx}: bad current seat`);
   if (state.seq !== log.length) throw new Error(`${ctx}: seq ${state.seq} != log ${log.length}`);
   if (state.phase === 'over') {
@@ -194,6 +195,9 @@ for (let g = 0; g < games; g++) {
   if (boards.length && rng() < 0.5) rules.scenario = pickOne(rng, boards).id;
   const [lo, hi] = (rules.scenario && SCENARIOS[rules.scenario].players) || [2, 4];
   const players = lo + Math.floor(rng() * (hi - lo + 1));
+  if (rng() < 0.5) rules.turnOrderRoll = true;
+  if (rng() < 0.5) rules.orderReroll = true;
+  if (rng() < 0.4) rules.gentleStart = true;
   for (const m of modules) bump(`mod:${m}`);
   let log: GameEvent[] = [createGameEvent({ players: Array.from({ length: players }, (_, i) => ({ name: `P${i}` })), seed: g, rules })];
   let state = apply(null, log[0]);

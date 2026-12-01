@@ -54,6 +54,8 @@ export interface LogLine {
   /** True when a computer player made this move, so the client can pace its animation. */
   bot: boolean;
   reverted: boolean;
+  /** The event itself, for recent lines only, so the browser can replay computer moves step by step. */
+  ev?: GameEvent;
 }
 
 export interface RoomView {
@@ -67,6 +69,8 @@ export interface RoomView {
   log: LogLine[];
 }
 
+type Shuffle = 'tiles' | 'numbers' | 'ports' | 'all';
+
 interface Loaded {
   code: string;
   name: string;
@@ -78,6 +82,8 @@ interface Loaded {
   log: LogLine[];
 }
 
+/** How many of the newest log lines carry their event in a room view. */
+const RECENT_EVENTS = 80;
 const token = () => randomBytes(18).toString('base64url');
 const isMeta = (row: EventRow) => row.json.startsWith('{"type":"meta.');
 const isCreate = (row: EventRow) => row.json.startsWith('{"type":"gameCreated"');
@@ -170,7 +176,7 @@ export class Rooms {
     for (let i = 0; i < RETRIES; i++) {
       const code = this.newCode();
       const ok = await this.store.createRoom(
-        { code, name: clean(name, 40) || 'Game night', created: Date.now(), rules: JSON.stringify(rules) },
+        { code, name: clean(name, 40) || 'Game night', created: Date.now(), rules: JSON.stringify({ boardSeeds: [randomSeed(), randomSeed(), randomSeed()], ...rules }) },
         { seat: 0, name: clean(playerName, 24) || 'Host', color: SEAT_COLORS[0], token: tok, admin: 1, person: family?.id ?? null },
       );
       if (ok) return { code, token: tok, seat: 0 };
@@ -307,6 +313,23 @@ export class Rooms {
     return this.runBots(code);
   }
 
+  /** Re-randomize the pre-game board: the host, or anyone if the host allowed it. Only seeds change; the board is built at start. */
+  async shuffleBoard(code: string, tok: string, what: Shuffle): Promise<Partial<HouseRules>> {
+    const me = await this.auth(code, tok);
+    if (!['tiles', 'numbers', 'ports', 'all'].includes(what)) throw new HttpError(400, 'Shuffle tiles, numbers, harbors or all');
+    return this.withRetry(code, async (r) => {
+      if (r.state) throw new HttpError(409, 'The game has started');
+      if (!me.admin && !r.rules.anyoneShuffle) throw new HttpError(403, 'Only the host can shuffle the board');
+      if (r.rules.scenario) throw new HttpError(409, 'This board is fixed');
+      const seeds: [number, number, number] = [...(r.rules.boardSeeds ?? [randomSeed(), randomSeed(), randomSeed()])] as [number, number, number];
+      const at = { tiles: 0, numbers: 1, ports: 2 } as const;
+      for (const k of what === 'all' ? (['tiles', 'numbers', 'ports'] as const) : [what]) seeds[at[k]] = randomSeed();
+      const rules = { ...r.rules, boardSeeds: seeds };
+      await this.store.setRules(r.code, JSON.stringify(rules));
+      return rules;
+    });
+  }
+
   // ---- game ----
 
   private async append(r: Loaded, actor: string, events: StoredEvent[], revert: number[] = []) {
@@ -322,13 +345,15 @@ export class Rooms {
       if (r.state) throw new HttpError(409, 'Already started');
       if (r.seats.length < 2) throw new HttpError(409, 'Need at least 2 players');
       if (humansOnly(r.rules) && r.seats.some((s) => s.bot)) throw new HttpError(409, HUMANS_ONLY);
-      const ev = createGameEvent({ players: r.seats.map((s) => ({ name: s.name, color: s.color })), rules: r.rules, seed });
+      // New games roll for turn order unless the host switched that off (a fixed seed means a scripted test game, which keeps seat order).
+      const ev = createGameEvent({ players: r.seats.map((s) => ({ name: s.name, color: s.color })), rules: { ...(seed === undefined ? { turnOrderRoll: true } : {}), ...r.rules }, seed });
       return this.append(r, `admin:${me.seat}`, [ev]);
     });
     await this.runBots(code); // a computer may hold the first setup seat
   }
 
-  async command(code: string, tok: string, command: Command | AdminCommand): Promise<void> {
+  /** `bots: false` skips the computer moves; the browser then wakes them with nudgeBots, so its own move comes back at once. */
+  async command(code: string, tok: string, command: Command | AdminCommand, opts: { bots?: boolean } = {}): Promise<void> {
     const me = await this.auth(code, tok);
     const isAdmin = String(command?.type).startsWith('admin.');
     if (isAdmin && !me.admin) throw new HttpError(403, 'Admin only');
@@ -339,7 +364,7 @@ export class Rooms {
       if (!res.ok) throw new HttpError(422, res.error);
       return this.append(r, `${actor.kind}:${me.seat}`, res.events);
     });
-    await this.runBots(code);
+    if (opts.bots !== false) await this.runBots(code);
     await this.report(code, false);
   }
 
@@ -448,7 +473,7 @@ function fold(room: Loaded, row: EventRow): void {
     room.log.push({ ...line, reverted: false, text: `Admin undid: ${undone.join(' / ')}` });
     return;
   }
-  room.log.push({ ...line, reverted: !!row.reverted, text: describe(ev, room.state) });
+  room.log.push({ ...line, reverted: !!row.reverted, text: describe(ev, room.state), ...(ev.type === 'gameCreated' ? {} : { ev }) });
   if (!row.reverted) room.state = apply(room.state, ev);
 }
 
@@ -468,7 +493,7 @@ function toView(r: Loaded): RoomView {
     seats: r.seats.map((s) => ({ seat: s.seat, name: s.name, color: s.color, admin: !!s.admin, claimed: s.token !== null, bot: (s.bot as BotLevel | null) ?? null })),
     rules: r.rules,
     state: r.state,
-    log: r.log,
+    log: r.log.map((l, i) => (i < r.log.length - RECENT_EVENTS && l.ev ? { ...l, ev: undefined } : l)),
   };
 }
 

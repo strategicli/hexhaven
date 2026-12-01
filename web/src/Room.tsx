@@ -1,24 +1,38 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, clearToken, getToken, setToken, type ChatMsg, type RoomView } from './api.ts';
+import { apply, decide, legalCommands, type Command, type GameState } from '../../engine/index.ts';
+import { api, clearToken, getToken, hooks, setToken, type ChatMsg, type RoomView } from './api.ts';
+import { alertMe, isMuted, setMuted } from './alerts.ts';
+import { BoardPreview } from './BoardPreview.tsx';
 import { useFamily, WhoAmI } from './family.tsx';
 import { Game } from './Game.tsx';
 import { Icon } from './icons.tsx';
 import { Err, useRun } from './util.tsx';
 import { RoomSettings } from './RoomSettings.tsx';
 
-const STEP_MS = 400;
+/** Pause between computer moves, so each placement, roll and turn can be seen (0.6 to 1 s). */
+export type Speed = 'normal' | 'fast' | 'instant';
+const SPEED_LABEL: Record<Speed, string> = { normal: 'Normal', fast: 'Fast', instant: 'Instant' };
+const NEXT_SPEED: Record<Speed, Speed> = { normal: 'fast', fast: 'instant', instant: 'normal' };
+/** Pause between computer moves in ms (a roll waits twice as long so the dice and total can be read). */
+const STEP_MS: Record<Speed, number> = { normal: 750, fast: 300, instant: 0 };
+const readSpeed = (): Speed | null => {
+  const v = localStorage.getItem('hh:botSpeed');
+  return v === 'normal' || v === 'fast' || v === 'instant' ? v : null;
+};
 
 /**
- * The server plays all computer moves inside one request, so a room update can
- * carry many moves at once. Show the new log lines one at a time (about 400 ms
- * apart) and hold the board back until they are all shown.
+ * The server plays computer moves in one go, so a room update can carry many moves at once. Replay them one
+ * at a time, applying each move's event to the board (setup placements, rolls, builds) about 0.75 s apart.
+ * Anything it cannot replay safely (an undo, an old log without events) just jumps to the new state.
  */
-function useReplay(room: RoomView | null): { view: RoomView | null; thinking: string | null } {
+function useReplay(room: RoomView | null, speed: Speed): { view: RoomView | null; thinking: string | null } {
   const [view, setView] = useState<RoomView | null>(null);
   const viewRef = useRef<RoomView | null>(null);
   const handled = useRef(-1);
   const timer = useRef<number>(0);
   const [thinking, setThinking] = useState<string | null>(null);
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
   const show = (v: RoomView) => {
     viewRef.current = v;
     setView(v);
@@ -28,35 +42,73 @@ function useReplay(room: RoomView | null): { view: RoomView | null; thinking: st
     if (!room || room.version <= handled.current) return;
     handled.current = room.version;
     clearTimeout(timer.current);
-    const cur = viewRef.current;
-    const seen = cur?.log.at(-1)?.seq ?? 0;
-    const fresh = room.log.filter((l) => l.seq > seen);
-    const botLines = fresh.filter((l) => l.bot);
-    if (!cur || !cur.state || !room.state || !botLines.length || room.log.length < cur.log.length) {
+    const jump = () => {
       setThinking(null);
       show(room);
-      return;
-    }
-    const delay = Math.min(STEP_MS, 4000 / botLines.length);
-    const who = (seat: number | null) => room.seats.find((s) => s.seat === seat)?.name ?? 'The computer';
-    const base = cur;
-    let i = 0;
-    const step = () => {
-      i++;
-      if (i > botLines.length) {
-        setThinking(null);
-        show(room);
-        return;
-      }
-      show({ ...room, state: base.state, log: room.log.filter((l) => l.seq <= botLines[i - 1].seq) });
-      setThinking(botLines[i] ? who(botLines[i].seat) : null);
-      timer.current = window.setTimeout(step, delay);
     };
-    setThinking(who(botLines[0].seat));
-    timer.current = window.setTimeout(step, delay);
+    const cur = viewRef.current;
+    if (!cur?.state || !room.state || speedRef.current === 'instant') return jump();
+    const seen = cur.log.at(-1)?.seq ?? 0;
+    const fresh = room.log.filter((l) => l.seq > seen);
+    const undoneNow = (r: RoomView) => r.log.filter((l) => l.reverted).length;
+    if (!fresh.some((l) => l.bot) || room.log.length < cur.log.length || fresh.some((l) => !l.ev || l.reverted) || undoneNow(room) !== undoneNow(cur)) return jump();
+    const steps: { state: GameState; seq: number; bot: boolean; seat: number | null; roll: boolean }[] = [];
+    let st = cur.state;
+    try {
+      for (const l of fresh) {
+        st = apply(st, l.ev!);
+        steps.push({ state: st, seq: l.seq, bot: l.bot, seat: l.seat, roll: l.ev!.type === 'rolled' });
+      }
+    } catch {
+      return jump();
+    }
+    if (st.seq !== room.state.seq) return jump();
+    const who = (seat: number | null) => room.seats.find((x) => x.seat === seat)?.name ?? 'The computer';
+    const botCount = steps.filter((x) => x.bot).length;
+    const base = STEP_MS[speedRef.current];
+    const delay = Math.max(Math.min(base, 250), Math.min(base, (base * 21) / botCount)); // a very long computer turn speeds up
+    const part = (i: number): RoomView => ({ ...room, state: steps[i].state, log: room.log.filter((l) => l.seq <= steps[i].seq) });
+    // My own move (and anything before the first computer move) shows at once.
+    let i = 0;
+    while (i < steps.length && !steps[i].bot) i++;
+    if (i > 0) show(part(i - 1));
+    const tick = () => {
+      if (i >= steps.length) return jump();
+      show(part(i));
+      i++;
+      if (i >= steps.length) return jump();
+      setThinking(steps[i].bot ? who(steps[i].seat) : null);
+      timer.current = window.setTimeout(tick, steps[i - 1].roll ? delay * 2 : delay);
+    };
+    setThinking(who(steps[i].seat));
+    timer.current = window.setTimeout(tick, delay);
   }, [room]);
   useEffect(() => () => clearTimeout(timer.current), []);
   return { view, thinking };
+}
+
+/** Moves the board can show before the server answers (no dice, cards or other chance in them). */
+const OPTIMISTIC = new Set(['placeSettlement', 'placeRoad', 'placeCity', 'moveRobber', 'endTurn']);
+
+/** Sound and buzz when something happens that is about me. Compares the screen before and after each update. */
+function useAlerts(view: RoomView | null, me: number | null) {
+  const prev = useRef<RoomView | null>(null);
+  useEffect(() => {
+    const p = prev.current;
+    prev.current = view;
+    const s0 = p?.state;
+    const s1 = view?.state;
+    if (!p || !view || !s0 || !s1 || me === null || s1.phase === 'over') return;
+    const seen = p.log.at(-1)?.seq ?? 0;
+    const evs = view.log.filter((l) => l.seq > seen && !l.reverted).map((l) => l.ev);
+    if (evs.some((e) => e?.type === 'stolen' && e.victim === me)) return alertMe('stolen');
+    if (evs.some((e) => e?.type === 'robberMoved' && e.seat !== me && e.victims.includes(me))) return alertMe('robber');
+    const mine = s1.offers.find((o) => o.from === me);
+    const before = s0.offers.find((o) => o.id === mine?.id);
+    if (mine && Object.entries(mine.responses).some(([seat, r]) => r === 'accept' && before?.responses[+seat] !== 'accept')) return alertMe('accepted');
+    if (s1.offers.some((o) => o.from !== me && o.to.includes(me) && !s0.offers.some((x) => x.id === o.id))) return alertMe('offer');
+    if (s1.current === me && (s0.current !== me || s0.turn !== s1.turn)) alertMe('turn');
+  }, [view]);
 }
 
 export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
@@ -65,9 +117,20 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
   const [mySeat, setMySeat] = useState<number | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [connected, setConnected] = useState(false);
-  const { view, thinking } = useReplay(room);
+  const [muted, setMutedState] = useState(isMuted());
+  const [localSpeed, setLocalSpeed] = useState<Speed | null>(readSpeed());
+  const speed: Speed = localSpeed ?? room?.rules.botSpeed ?? 'normal';
+  const { view: replayed, thinking } = useReplay(room, speed);
+  const [optim, setOptim] = useState<{ state: GameState; base: number } | null>(null);
   const mySeatRef = useRef<number | null>(null);
   mySeatRef.current = mySeat;
+  // What is on screen: the replayed room, with my own just-sent move already drawn on it until the server's answer lands.
+  const view = replayed && optim && replayed.version === optim.base ? { ...replayed, state: optim.state } : replayed;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const thinkingRef = useRef(thinking);
+  thinkingRef.current = thinking;
+  useAlerts(replayed, mySeat);
 
   // Who am I in this room? Also fetches the freshest room, so my own moves show without waiting for the stream.
   const refreshMe = async () => {
@@ -81,6 +144,45 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
       clearToken(code);
       setMySeat(null);
     }
+  };
+
+  /** Wake the computers (they play inside this request); their moves come back as one batch the page then replays. */
+  const wake = async () => {
+    try {
+      setRoom((await api.nudge(code)).room);
+    } catch {}
+  };
+
+  // Every command (mine, trades, admin) answers with the fresh room; the computers are woken right after.
+  useEffect(() => {
+    hooks.afterCommand = (r) => {
+      setRoom(r);
+      if (r.seats.some((s) => s.bot)) void wake();
+    };
+    return () => {
+      hooks.afterCommand = undefined;
+    };
+  }, [code]);
+
+  /** Send my move. Placements show on the board at once and are taken back if the server refuses. */
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
+  const send = (cmd: Command): Promise<void> => {
+    const run = async () => {
+      const base = viewRef.current;
+      if (mySeat !== null && base?.state && !thinkingRef.current && OPTIMISTIC.has(cmd.type)) {
+        const res = decide(base.state, { kind: 'seat', seat: mySeat }, cmd);
+        if (res.ok) setOptim({ state: res.events.reduce<GameState>((s, e) => apply(s, e), base.state), base: base.version });
+      }
+      try {
+        await api.command(code, cmd);
+      } catch (e) {
+        setOptim(null);
+        throw e;
+      }
+    };
+    const p = chain.current.then(run, run);
+    chain.current = p.catch(() => {});
+    return p;
   };
 
   useEffect(() => {
@@ -104,6 +206,15 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
     return () => es.close();
   }, [code]);
 
+  // Safety net: if a computer has something to do but nobody woke it (a closed tab, a failed wake-up), do it.
+  useEffect(() => {
+    const st = room?.state;
+    if (!room || !st || st.phase === 'over' || mySeat === null || thinking) return;
+    if (!room.seats.some((s) => s.bot && legalCommands(st, s.seat).length > 0)) return;
+    const t = window.setTimeout(wake, 1500);
+    return () => clearTimeout(t);
+  }, [room, thinking, mySeat]);
+
   if (!view) return <main class="home"><p>Loading room {code}…</p></main>;
 
   return (
@@ -111,13 +222,37 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
       <header class="bar">
         <button class="link" onClick={onLeave} aria-label="Leave this game" data-testid="leave"><Icon name="arrow-left" /></button>
         <strong>{view.name}</strong>
+        <button
+          class="link"
+          data-testid="mute"
+          aria-label={muted ? 'Turn sounds and buzzing on' : 'Mute sounds and buzzing'}
+          aria-pressed={muted}
+          onClick={() => {
+            setMuted(!muted);
+            setMutedState(!muted);
+          }}
+        >
+          {muted ? '🔕' : '🔔'}
+        </button>
+        <button
+          class="link speed"
+          data-testid="speed"
+          aria-label={`Computer speed: ${SPEED_LABEL[speed]}. Tap to change.`}
+          onClick={() => {
+            const next = NEXT_SPEED[speed];
+            localStorage.setItem('hh:botSpeed', next);
+            setLocalSpeed(next);
+          }}
+        >
+          ⏱ {SPEED_LABEL[speed]}
+        </button>
         <span class="code" title="Room code" data-testid="room-code">{code}</span>
         <span class={connected ? 'dot on' : 'dot'} title={connected ? 'Live' : 'Reconnecting…'} />
       </header>
       {!view.state ? (
         <Lobby room={view} code={code} mySeat={mySeat} isAdmin={isAdmin} onJoined={refreshMe} />
       ) : (
-        <Game room={view} code={code} mySeat={mySeat} isAdmin={isAdmin} chat={chat} thinking={thinking} onChanged={refreshMe} />
+        <Game room={view} code={code} mySeat={mySeat} isAdmin={isAdmin} chat={chat} thinking={thinking} send={send} onChanged={refreshMe} />
       )}
     </div>
   );
@@ -194,6 +329,7 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
           <Err text={joinErr} />
         </>
       )}
+      <BoardPreview room={room} code={code} isAdmin={isAdmin} onChanged={refresh} />
       <RoomSettings room={room} code={code} isAdmin={isAdmin} onChanged={refresh} />
       {isAdmin && !full && !room.rules.modules?.length && (
         <div class="box" data-testid="add-bot">

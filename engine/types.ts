@@ -68,6 +68,18 @@ export interface HouseRules {
   balancedSixEight: boolean;
   tradeBetweenNonCurrent: boolean;
   bankRatio: number;
+  /** New games only: everyone rolls the dice before setup to decide the turn order (ties re-roll). Absent = seat order. */
+  turnOrderRoll?: boolean;
+  /** Anyone may ask for the whole turn-order roll again, until the first piece is placed. */
+  orderReroll?: boolean;
+  /** Gentle start: a 7 is re-rolled automatically until every player has finished 2 turns. */
+  gentleStart?: boolean;
+  /** Room default for how fast computer moves play out on screen (each player can override it for themselves). */
+  botSpeed?: 'normal' | 'fast' | 'instant';
+  /** Lobby only: three seeds (tiles, numbers, harbors) that fix the random board, so the preview matches the game. */
+  boardSeeds?: [number, number, number];
+  /** Lobby only: players other than the host may shuffle the board preview. */
+  anyoneShuffle?: boolean;
   /** Rule sets switched on for this game. Fixed once the game starts. Absent = base game only. */
   modules?: ModuleId[];
   /** Fixed board from engine/scenarios (absent = random board). */
@@ -147,6 +159,21 @@ export interface TradeOffer {
   counterOf?: number;
 }
 
+/** The roll for turn order that comes before setup (see rules.turnOrderRoll). */
+export interface OrderRoll {
+  /** Seats that still have to roll in this round, in rolling order. */
+  todo: number[];
+  /** Each seat's latest roll (a tie makes the tied seats roll again, replacing theirs). */
+  rolls: Record<number, [number, number]>;
+  /** Groups of seats not yet put in order, best first; the first is rolling now. */
+  groups: number[][];
+  /** Seats already put in order, first to play first. */
+  done: number[];
+  round: number;
+  /** True once the order is known (it stays on the board until the first piece goes down). */
+  fin: boolean;
+}
+
 export interface GameState {
   phase: Phase;
   rules: HouseRules;
@@ -156,6 +183,9 @@ export interface GameState {
   /** Dev cards still in the deck (composition only; draws are random). */
   devDeck: DevHand;
   current: number;
+  /** Seat order for turns. Absent = seat order. Set by the turn-order roll. */
+  order?: number[];
+  orderRoll?: OrderRoll;
   turn: number;
   dice: Dice | null;
   hasRolled: boolean;
@@ -198,6 +228,8 @@ export interface ModCommand {
 
 export type BaseCommand =
   | { type: 'roll' }
+  | { type: 'rollOrder' }
+  | { type: 'rerollOrder' }
   | { type: 'endTurn' }
   | { type: 'placeSettlement'; vertex: string }
   | { type: 'placeRoad'; edge: string }
@@ -243,7 +275,10 @@ export type BaseEvent =
       players: { seat: number; name: string; color: string }[];
       rules: HouseRules;
     }
-  | { type: 'rolled'; seat: number; dice: Dice; gains: Record<number, Hand> }
+  | { type: 'orderRolled'; seat: number; dice: [number, number] }
+  | { type: 'orderRerolled'; seat: number }
+  /** `ignored`: earlier white-dice rolls of 7 that Gentle start threw away, in order. */
+  | { type: 'rolled'; seat: number; dice: Dice; gains: Record<number, Hand>; ignored?: [number, number][] }
   | { type: 'turnEnded'; seat: number; next: number }
   /** `free`: setup or other no-cost placement. `gains`: second-settlement resources. */
   | { type: 'settlementBuilt'; seat: number; vertex: string; free: boolean; gains?: Hand }

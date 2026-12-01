@@ -59,3 +59,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Dice rattle sound, `web/public/sounds/dice-roll.ogg`
+
+- **Origin:** "Casino Audio" pack by Kenney (kenney.nl), published on OpenGameArt: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips (file `Audio/dice-shake-1.ogg`, copied unchanged, about 19 KB).
+- **License:** Creative Commons Zero (CC0 1.0, public domain): http://creativecommons.org/publicdomain/zero/1.0/ . No credit is required; it is given here anyway.

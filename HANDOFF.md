@@ -67,6 +67,17 @@ hooks). Re-run `npm run sim:mods` after each merge: random mixes catch interacti
   helpers usable only below 7 VP and not leading by 2+; Underdog Coin gives nothing when
   everyone is tied.
 
+## Polish (branch `v2/polish`, base-game improvements)
+
+Done: roll for turn order (`rules.turnOrderRoll`, `state.orderRoll`, `state.order`; old games replay unchanged), paced computer
+turns (client replays each event; server returns the human move at once and the page wakes computers with `/bots/run`),
+optimistic placements, Confirm step, zoom/pan with Fit, lobby board shuffle (`rules.boardSeeds`, `/shuffle`), dice tumble and
+sound, alert tones and vibration with mute, sea background fix, Gentle start (`rules.gentleStart`), Computer speed
+(`rules.botSpeed` + local override), status line above the board, thinking hourglass and glow, odds dots, harbor badges.
+Known: `node scripts/sim.ts --games 150 --mix` seed 1 game 106 (knights+river+caravan+harbor+helpers): legalCommands offers a
+discard that decide refuses (module discard-limit mismatch). The old infinite loop in `discardOptions` is fixed (it now stops when
+nothing is left to take). Core requests for the lead: none.
+
 ## Open issues
 
 - The base game still lives in `engine/game.ts` (in module shape). Moving it into
