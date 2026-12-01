@@ -56,11 +56,11 @@ export function legalCitySpots(state: GameState, seat: number): string[] {
 export function legalRoadSpots(state: GameState, seat: number): string[] {
   if (state.phase === 'setup') {
     const v = state.setup?.vertex;
-    return v ? state.board.vertices[v].edges.filter((e) => !state.roads[e]) : [];
+    return v ? state.board.vertices[v].edges.filter((e) => state.roads[e] === undefined) : [];
   }
   if (pieceCount(state, seat).road >= PIECE_LIMITS.road) return [];
   return Object.entries(state.board.edges)
-    .filter(([e, info]) => !state.roads[e] && info.vertices.some((v) => reaches(state, seat, v)))
+    .filter(([e, info]) => state.roads[e] === undefined && info.vertices.some((v) => reaches(state, seat, v)))
     .map(([e]) => e);
 }
 
