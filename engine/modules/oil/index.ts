@@ -4,6 +4,7 @@
 // count and each player's reserve tokens live in state.ext.oil.
 
 import type { RulesModule } from '../api.ts';
+import { oilBot } from './bot.ts';
 import { fail, needFree, ok } from '../api.ts';
 import { hexNeighbors, hexId } from '../../board.ts';
 import { shuffle } from '../../rng.ts';
@@ -52,6 +53,7 @@ export const oil: RulesModule = {
   name: 'Oil Wells',
   blurb: 'Oil to refine or lock away for points, but too much refining brings disasters.',
   group: 'addon',
+  bot: oilBot,
   cards: { oil: 15 },
 
   // ---- setup (OIL-1) ----

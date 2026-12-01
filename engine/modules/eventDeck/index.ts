@@ -12,6 +12,7 @@ import { handTotal, pieceCount, victoryPoints } from '../../rules.ts';
 import { shuffle } from '../../rng.ts';
 import { PIECE_LIMITS, RESOURCES, type Command, type GameEvent, type GameState } from '../../types.ts';
 import { fail, myPending, ok, type RulesModule } from '../api.ts';
+import { eventDeckBot } from './bot.ts';
 import { bankResources, pickApply, pickDecide, pickLegal } from '../consolation/pick.ts';
 
 /** Cards are numbers 0..35 (cheap to copy on every event): code = (white - 1) * 6 + (red - 1). */
@@ -102,6 +103,7 @@ export const eventDeck: RulesModule = {
   name: 'Fortune Deck',
   blurb: 'A 36-card deck replaces the dice, so rolls even out. Some cards bring events.',
   group: 'addon',
+  bot: eventDeckBot,
 
   board: (board, { rng }) => ({ ...board, ext: { ...board.ext, eventDeck: { order: shuffle(rng, CODES) } } }), // FOR-1
 

@@ -5,6 +5,7 @@
 // river side during the main game (free Road Building roads stay allowed, RIV edge case).
 
 import type { RulesModule } from '../api.ts';
+import { riverBot } from './bot.ts';
 import { fail, myPending, needFree, ok, opt } from '../api.ts';
 import { addCoins, coins } from '../coins.ts';
 import { hexNeighbors, hexId } from '../../board.ts';
@@ -111,6 +112,7 @@ export const river: RulesModule = {
   name: 'Gold River',
   blurb: 'Build along the river for gold coins. Richest player gains a point, poorest loses one.',
   group: 'addon',
+  bot: riverBot,
   options: { penaltyLater: { label: 'The poorest player only loses a point after everyone has had a turn', default: true } },
 
   board(board, { rng }) {

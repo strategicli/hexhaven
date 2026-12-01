@@ -398,7 +398,7 @@ function stealVictim(state: GameState, victims: number[]): number {
 
 // ---- discard -----------------------------------------------------------------------
 
-function discardCards(state: GameState, seat: number, count: number, level: BotLevel): Hand {
+export function discardCards(state: GameState, seat: number, count: number, level: BotLevel): Hand {
   const hand = { ...state.players[seat].hand };
   const need = wantedCost(state, seat, level);
   const mine = production(state, seat);

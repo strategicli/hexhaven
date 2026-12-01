@@ -3,6 +3,7 @@
 // only by the event `harbor.master` (emitted by afterCommand when the right holder changes).
 
 import { opt, type RulesModule } from '../api.ts';
+import { harborBot } from './bot.ts';
 import type { GameState } from '../../types.ts';
 
 export const MASTER_VP = 2;
@@ -39,6 +40,7 @@ export const harbor: RulesModule = {
   name: 'Harbor Master',
   blurb: '2 points for the player with the most homes on harbors.',
   group: 'addon',
+  bot: harborBot,
   options: { tieUnheld: { label: 'If two players tie for most harbor points above the holder, nobody holds the title (off: the holder keeps it)', default: true } },
 
   init(s) {

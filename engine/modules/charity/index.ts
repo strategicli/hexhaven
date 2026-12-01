@@ -6,6 +6,7 @@ import { victoryPoints } from '../../rules.ts';
 import type { GameEvent } from '../../types.ts';
 import { addCoins, coinsOn } from '../coins.ts';
 import { fail, opt, type RulesModule } from '../api.ts';
+import { charityBot } from './bot.ts';
 import { bankResources, gotFromRoll, owedGold, pickApply, pickDecide, pickLegal, waitsForEarlierStage, sinkPicks } from '../consolation/pick.ts';
 
 export const charity: RulesModule = {
@@ -13,6 +14,7 @@ export const charity: RulesModule = {
   name: 'Underdog Coin',
   blurb: 'On a 7 or a roll nobody gains from, the last-place player gets a gold coin or a free resource.',
   group: 'catchup',
+  bot: charityBot,
   options: { tieNothing: { label: 'When everyone is tied for fewest points, nobody gets the coin (off: everyone does)', default: true } },
 
   init(s) {
