@@ -76,7 +76,7 @@ or screen), **Rule set**, **Stand-in now**, **Status** (needed / in progress / d
 
 | What | Shows | Where | Rule set | Stand-in now | Status |
 |---|---|---|---|---|---|
-| Dice faces 1 to 6 | Two cream six-sided dice with pips, readable at 40 px, plus a tumbling frame or two | Status bar, turn-order roll | base | plain SVG squares with circles (`web/src/Dice.tsx`) | needed |
-| Harbor badge | A small ship or dock sign with the trade ratio and resource, sitting out in the sea | Board | base | dashed lines plus text | needed |
+| Dice faces 1 to 6 | Two cream six-sided dice with pips, readable at 40 px, plus a tumbling frame or two; also a red die (Keeps & Raiders second die) | Status bar, turn-order roll | base | plain SVG squares with circles (`web/src/Dice.tsx`) | needed |
+| Harbor badge | A small ship or dock sign with the trade ratio and resource, sitting out in the sea | Board | base | cream disc with the resource picture and a gold stem (from main), pushed off the coast | partly done |
 | Sound and bell icons | Speaker on/off and a speed (clock) mark for the header | Room header | base | emoji bell and clock | needed |
 | Hourglass for computer turns | A sand timer that can flip, one color | Status bar | base | Phosphor `hourglass` icon | needed |

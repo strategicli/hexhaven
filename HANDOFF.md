@@ -11,9 +11,9 @@ Full rules and builder briefs: `docs/EXPANSIONS.md`. Art list: `docs/ART_NEEDED.
 | Phase | What | Status |
 |---|---|---|
 | 0 | Engine/board/web refactor into rules modules; lobby toggles; humans-only gating; rules spec; briefs | **done** (2026-11-30) |
-| 1 | Five builders in parallel (workstreams A–E), each on its own branch | not started |
-| 2 | Lead merges branches one at a time into `v2/expansions`, runs `npm run check` + e2e after each | not started |
-| 3 | Combined-play pass: sim every mix, fix interactions (COMB rules), phone + desktop screenshots | not started |
+| 1 | Five builders in parallel (workstreams A–E), each on its own branch | **done** |
+| 2 | Integrator merges every branch into `v2/integrate` (see Integration below) | **done** (2026-11-30), waiting for the lead's review before `v2/expansions` |
+| 3 | Combined-play pass: sim every mix, fix interactions (COMB rules), phone + desktop screenshots | sims green; screenshots of rule-set screens still to take |
 | 4 | Art pass from `docs/ART_NEEDED.md` | not started |
 | 5 | Brandon play-tests; merge to `main` on his yes | not started |
 
@@ -21,11 +21,11 @@ Full rules and builder briefs: `docs/EXPANSIONS.md`. Art list: `docs/ART_NEEDED.
 
 | Id | Rule sets | Branch | Status |
 |---|---|---|---|
-| A | Open Seas (`sea`) | `v2/sea` | stub only |
-| B | Keeps & Raiders (`knights`) | `v2/knights` | stub only |
-| C | Fisherfolk (`fish`), Oil Wells (`oil`) | `v2/fish-oil` | stub only |
-| D | Gold River (`river`), Desert Caravans (`caravan`), Harbor Master (`harbor`) | `v2/river-caravan` | stub only |
-| E | Fortune Deck (`eventDeck`), Helping Hands (`helpers`), Consolation Prize (`consolation`), Underdog Coin (`charity`) | `v2/deck-catchup` | stub only |
+| A | Open Seas (`sea`) | `v2/sea` | built, merged in `v2/integrate` |
+| B | Keeps & Raiders (`knights`) | `v2/knights` | built, merged in `v2/integrate` |
+| C | Fisherfolk (`fish`), Oil Wells (`oil`) | `v2/fish-oil` | built, merged in `v2/integrate` |
+| D | Gold River (`river`), Desert Caravans (`caravan`), Harbor Master (`harbor`) | `v2/river-caravan` | built, merged in `v2/integrate` |
+| E | Fortune Deck (`eventDeck`), Helping Hands (`helpers`), Consolation Prize (`consolation`), Underdog Coin (`charity`) | `v2/deck-catchup` | built, merged in `v2/integrate` |
 
 Merge order suggestion: E, D, C, A, B (smallest first; knights last because it touches the most
 hooks). Re-run `npm run sim:mods` after each merge: random mixes catch interaction bugs.
@@ -82,15 +82,59 @@ nothing is left to take). Core requests for the lead: none.
 
 - The base game still lives in `engine/game.ts` (in module shape). Moving it into
   `engine/modules/base/` is optional cleanup, not needed by builders.
-- `structuredClone` of `state.ext` per event: fine now; switch to per-module copy-on-write if
-  replays of long rule-set games get slow (marked `ponytail:` in game.ts).
+- Module state is deep-copied per event (a plain-JSON copy, about 5 times faster than
+  `structuredClone`). Per-module copy-on-write only if long replays get slow again (`ponytail:` in game.ts).
 - Admin tools (set hand, free edit) only know resource and module cards, not module pieces
   (ships, knights). Add per-module admin hooks in a later phase if wanted.
 - Max 4 players everywhere; 5–6 players not in scope.
 
 ## Core requests (builders write here; the lead handles them)
 
-_None yet._
+All builder requests are resolved in `v2/integrate` (2026-11-30):
+
+- **Shared helpers in `engine/rules.ts`:** `refreshLongestRoad`, `advanceSetup`, `useFreeRoad`. The copies in sea,
+  caravan, helpers and knights are gone. (The old sea copy ignored the rolled turn order in setup: fixed by this.)
+- **`cost` hook** (`RulesModule.cost`, read through `costOf`): Pip the Planner and Apothecary discount at
+  decide and apply time. The refund workarounds and the `knights.cheapCity` command are removed.
+- **`blocksEdge` hook:** sea marks ship sides and fog-only sides; every road-spot list (Road Building, Barnaby,
+  Marlow, bridges) honours it. A free-roads prompt ends when no legal command with an `edge` is left.
+- **Ships:** a free-roads prompt (Road Building, Road Crew, Barnaby, fish) may place a ship; Marlow may move a ship.
+- **Pirate:** Otto and Juno cover the pirate (`sea.pirateMoved`); Juno sends it to another sea tile.
+- **Core hang:** a host hand edit below an open discard lowers (or closes) that discard. Fish's clamp removed.
+- **Catch-up picks** (consolation, charity) always sit behind the prompts they wait for (was the mixed-sim stall).
+- **Robber on the lake** (FSH-3) is allowed with Open Seas.
+- **Seat 0:** roads of seat 0 counted as empty in `legalRoadSpots`; fixed here too (same fix as the hotfix).
+  Module code audited: no other "seat 0 = nobody" checks found.
+- **Status bar:** red second die and the event-die face (`WebModule.redDie`, `diceExtra`).
+- **7 plus raider attack:** a wall lost in the attack makes a player who was safe at the roll discard.
+- **`tradeRatio` comment** now allows a worse ratio for a module's own cards.
+- **Caravan votes:** hidden from every viewer until the last vote is in (`hideState`/`hideEvent` hooks; the
+  server sends `publicState`/`publicEvent`). Note: a seated player's game export still holds the raw events.
+- **Lobby warnings:** Harbor Master on a board with fewer than 3 harbors; Gold River on an island map.
+- **Knights and oil:** metropolis cities are immune to the flood (oil now reads `knights.metro`); walls already
+  drop when their city shrinks; the 7-fish reward with knights opens a progress-card pick.
+- **Sim:** sets module options at random, `--only N` replays one game (writes `_sim-fail.json`),
+  `--max-failures`; replays at doubling lengths and restarts undos from checkpoints (knights games about 20x faster).
+
+## Integration (branch `v2/integrate`, 2026-11-30)
+
+Merged in order: v2/polish, v2/sea, v2/knights, v2/fish-oil, v2/river-caravan, v2/fortune-helpers,
+origin/hotfix/seat-zero (main's storybook art, number-disc switch, "settlement" wording, two live fixes), v2/drawer.
+Main's harbor badges are drawn off the coast along the edge normal (works on island maps); odds dots stay under
+the numbers with discs on or off; rule-set cards keep their emoji where no art exists (`HAS_ART` in util.tsx).
+
+**Rules toggles** (Brandon: spec default plus an admin switch). Each is a module option, shown in the lobby:
+`knights.blockShips`, `knights.sleepyRobber`, `knights.autoRetreat` (off: the pushed knight's owner picks),
+`knights.cityRemoved` (off: the city is spared), `helpers.onlyBehind`, `charity.tieNothing`, `river.penaltyLater`,
+`harbor.tieUnheld` (off: the holder keeps it), `sea.setupShip`, `sea.setupGold`. Non-default tests:
+`engine/modules/toggles.test.ts`.
+
+**Deploys are manual** (Vercel CLI), not on push.
+
+**Left to do:**
+- Phone and desktop screenshots of the rule-set screens (lobby toggles, red die, retreat prompt) were not taken.
+- The web Build tab shows base costs; with Pip or Apothecary active the button works but shows the full price.
+- `npm run sim:mods` takes about 65 s (sea and knights games are long); fine inside `npm run check`.
 
 ## Lead decisions from Brandon (2026-11-30)
 - Every open rules decision uses the spec's default, AND each one gets an admin toggle in room settings so the admin can change it (knights block ships, robber/pirate asleep until first raider attack, helper eligibility, Underdog Coin tie, Gold River penalty start, Harbor Master tie). Integration step adds these toggles.
