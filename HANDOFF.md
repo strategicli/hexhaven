@@ -91,3 +91,7 @@ nothing is left to take). Core requests for the lead: none.
 ## Core requests (builders write here; the lead handles them)
 
 _None yet._
+
+## Drawer
+
+Phone layout (under 900 px) is a bottom sheet: handle + hand + primary button + tabs; peek / half / full; tapping the handle cycles, dragging snaps; tapping a tab opens half; choosing a build item drops back to peek. Desktop unchanged. Zoom controls moved to the top of the board on phones. Code: Game.tsx (snap state) and the end of styles.css. Nothing left.

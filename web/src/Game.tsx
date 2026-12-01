@@ -30,6 +30,7 @@ import { Cost, Err, ICON, LABEL, prettyLog, RES_COLOR, tileName, useRun } from '
 import { activeWeb, webOwner } from './modules/index.ts';
 import type { BuildItem, ViewProps, WebModule } from './modules/api.ts';
 
+type Snap = 'peek' | 'half' | 'full';
 type Tab = 'build' | 'trade' | 'cards' | 'log' | 'chat' | 'admin';
 type Open = Exclude<Pending, { kind: 'discard' }>;
 const openOf = (ps: Pending[]) => ps.find((p): p is Open => p.kind !== 'discard');
@@ -113,6 +114,14 @@ export function Game(props: GameProps) {
   const [draft, setDraft] = useState<Draft>(emptyDraft());
   const [run, err] = useRun();
   const [seeBoard, setSeeBoard] = useState(false);
+  // Phone bottom sheet: which of three heights it rests at, plus a live height while the handle is dragged.
+  const [snap, setSnap] = useState<Snap>('peek');
+  const [drag, setDrag] = useState<number | null>(null);
+  const [peekH, setPeekH] = useState(280);
+  const [mainH, setMainH] = useState(600);
+  const mainRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLElement>(null);
+  const dragStart = useRef({ y: 0, h: 0, moved: 0 });
   const [busy, setBusy] = useState(false);
   /** A build or purchase waiting for Confirm. */
   const [preview, setPreview] = useState<Command | null>(null);
@@ -138,6 +147,37 @@ export function Game(props: GameProps) {
     if (!myTurn || !freeToAct) setMode(null);
   }, [myTurn, freeToAct]);
   useEffect(() => setFrom(null), [mode, state.seq]);
+  // Measure the play area, and the sheet while it rests at peek (its natural height).
+  // The ref (not the state) is read inside the observer, so a callback fired by the resize itself sees the new snap.
+  const resting = useRef(true);
+  resting.current = snap === 'peek' && drag === null;
+  useEffect(() => {
+    const m = mainRef.current, sh = sheetRef.current;
+    if (!m || !sh || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      setMainH(m.clientHeight);
+      if (resting.current && sh.offsetHeight > 0) setPeekH(sh.offsetHeight);
+    });
+    ro.observe(m);
+    ro.observe(sh);
+    return () => ro.disconnect();
+  }, []);
+  // Choosing something to build means looking at the board: drop the sheet back to peek.
+  useEffect(() => { if (mode) setSnap('peek'); }, [mode]);
+  const half = Math.max(peekH + 200, Math.round(mainH * 0.5));
+  const full = Math.max(half + 60, mainH - 100);
+  const sheetH = drag ?? (snap === 'peek' ? null : snap === 'half' ? half : full);
+  const nextSnap: Record<Snap, Snap> = { peek: 'half', half: 'full', full: 'peek' };
+  const onGrabUp = () => {
+    const d = dragStart.current;
+    if (d.moved < 6) setSnap(nextSnap[snap]);
+    else {
+      const h = drag ?? d.h;
+      const opts: [Snap, number][] = [['peek', peekH], ['half', half], ['full', full]];
+      setSnap(opts.reduce((a, b) => (Math.abs(b[1] - h) < Math.abs(a[1] - h) ? b : a))[0]);
+    }
+    setDrag(null);
+  };
   useEffect(() => setPreview(null), [mode, state.seq, over]);
 
   // ---- what the board lets me tap: legal commands that name a board spot ----
@@ -240,6 +280,7 @@ export function Game(props: GameProps) {
   const counter = (o: TradeOffer) => {
     setDraft({ give: { ...o.want }, want: { ...o.give }, to: [o.from], counterOf: o.id });
     setTab('trade');
+    setSnap((s) => (s === 'peek' ? 'half' : s));
   };
 
   const canTrade = myTurn && freeToAct;
@@ -274,7 +315,7 @@ export function Game(props: GameProps) {
   return (
     <>
       <Players room={room} />
-      <div class={`main ${thinking ? 'locked' : ''} ${myPrompt || state.offers.some((o) => me !== null && (o.to.includes(me) || o.from === me)) ? 'prompting' : ''}`}>
+      <div ref={mainRef} style={{ '--peek': `${peekH}px` }} class={`main ${thinking ? 'locked' : ''} ${myPrompt || state.offers.some((o) => me !== null && (o.to.includes(me) || o.from === me)) ? 'prompting' : ''}`}>
         <div class="board-col">
       <div class="status" data-testid="status" role="status">
         {acting && <span class="hourglass" data-testid="thinking-icon"><Icon name="hourglass" size={22} /></span>}
@@ -289,7 +330,19 @@ export function Game(props: GameProps) {
           <Board state={state} targets={ghost ? { ...targets, vertices: targets.vertices?.filter((v) => v !== ghost.at), edges: targets.edges?.filter((e) => e !== ghost.at) } : targets} ghost={ghost} onVertex={onVertex} onEdge={onEdge} onHex={onHex} />
         </section>
         </div>
-        <aside class="side">
+        <aside ref={sheetRef} class={`side snap-${snap} ${drag !== null ? 'dragging' : ''} ${sheetH !== null ? 'sized' : ''}`} style={sheetH !== null ? { '--sheet-h': `${sheetH}px` } : undefined}>
+          <div class="sheet-top">
+          <button class="grab" aria-label={snap === 'full' ? 'Lower the panel' : 'Raise the panel'} data-testid="sheet-handle"
+            onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); dragStart.current = { y: e.clientY, h: sheetRef.current?.offsetHeight ?? peekH, moved: 0 }; }}
+            onPointerMove={(e) => {
+              if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+              const d = dragStart.current;
+              d.moved = Math.max(d.moved, Math.abs(d.y - e.clientY));
+              if (d.moved >= 6) setDrag(Math.min(full, Math.max(peekH, d.h + d.y - e.clientY)));
+            }}
+            onPointerUp={onGrabUp}
+            onPointerCancel={() => setDrag(null)}
+            onClick={(e) => { if (e.detail === 0) setSnap(nextSnap[snap]); }}><i /></button>
           {me !== null && !over && (
             <div class="side-fixed">
               {mp && view && <MyHand view={view} mods={mods} />}
@@ -325,11 +378,12 @@ export function Game(props: GameProps) {
           )}
           <nav class="tabs" role="tablist">
             {tabs.map((t) => (
-              <button key={t} role="tab" id={`tabbtn-${t}`} aria-controls="tabpanel" aria-selected={tab === t} class={tab === t ? 'on' : ''} data-testid={`tab-${t}`} onClick={() => setTab(t)}>
+              <button key={t} role="tab" id={`tabbtn-${t}`} aria-controls="tabpanel" aria-selected={tab === t} class={tab === t ? 'on' : ''} data-testid={`tab-${t}`} onClick={() => { setTab(t); setSnap((s) => (s === 'peek' ? 'half' : s)); }}>
                 <Icon name={TAB_ICON[t]} size={18} /> {TAB_LABEL[t]}
               </button>
             ))}
           </nav>
+          </div>
           <div class="side-scroll">
             <div class="tabpanel" id="tabpanel" role="tabpanel" aria-labelledby={`tabbtn-${tab}`}>
               {tab === 'build' && me !== null && <BuildSheet onPreview={setPreview} state={state} me={me} items={items} legal={legal} myTurn={myTurn} freeToAct={freeToAct} mode={mode} setMode={setMode} send={sendCmd} />}
