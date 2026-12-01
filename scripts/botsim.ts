@@ -67,7 +67,7 @@ function check(state: GameState, ctx: string): void {
     const c = pieceCount(state, p.seat);
     if (c.road > PIECE_LIMITS.road || c.settlement > PIECE_LIMITS.settlement || c.city > PIECE_LIMITS.city) throw new Error(`${ctx}: piece limit broken`);
   }
-  if (state.phase === 'over' && victoryPoints(state, state.winner!, { includeHidden: true }) < victoryTarget(state, state.winner!)) throw new Error(`${ctx}: winner has too few VP`);
+  if (state.phase === 'over' && !((state.ext.oil?.destroyed?.length ?? 0) >= (state.players.length >= 5 ? 8 : 5)) && victoryPoints(state, state.winner!, { includeHidden: true }) < victoryTarget(state, state.winner!)) throw new Error(`${ctx}: winner has too few VP`);
 }
 
 interface Result {

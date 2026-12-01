@@ -139,7 +139,7 @@ function checkEnd(state: GameState, ctx: string): void {
   if (state.current < 0 || state.current >= state.players.length) throw new Error(`${ctx}: bad current seat`);
   if (state.phase === 'over') {
     if (state.winner === null || state.winner === undefined) throw new Error(`${ctx}: over without a winner`);
-    if (victoryPoints(state, state.winner, { includeHidden: true }) < victoryTarget(state, state.winner)) throw new Error(`${ctx}: winner has too few VP`);
+    if (!((state.ext.oil?.destroyed?.length ?? 0) >= (state.players.length >= 5 ? 8 : 5)) && victoryPoints(state, state.winner, { includeHidden: true }) < victoryTarget(state, state.winner)) throw new Error(`${ctx}: winner has too few VP`);
   }
 }
 
