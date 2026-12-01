@@ -195,6 +195,9 @@ test('one human plus three Hard bots, played through the UI to a winner', async 
         if (acc && Math.random() < 0.5) await click(acc);
         else if (dec) await click(dec);
         await page.waitForTimeout(400);
+      } else if (has('end-confirm')) {
+        await click('end-confirm'); // the "End your turn?" bar is open (a click above may have been interrupted)
+        await page.waitForTimeout(300);
       } else if (s.primary && !s.primary.disabled && s.primary.text.includes('Roll')) {
         acted = false;
         if (!forced) {
