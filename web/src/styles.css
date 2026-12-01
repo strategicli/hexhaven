@@ -242,6 +242,7 @@ label.check.sub { margin-left: 32px; min-height: 36px; }
 .dice-pair { display: inline-flex; align-items: center; gap: 6px; }
 .dice-total { color: var(--accent); font-weight: 800; margin-left: 4px; min-width: 2.4ch; }
 .dice-extra { margin-left: 6px; font-weight: 700; white-space: nowrap; }
+.warn { color: #f2c14e; }
 .die { flex: none; filter: drop-shadow(0 2px 2px #0008); }
 .die.tumble { animation: tumble 0.28s linear infinite; }
 .die.tumble:nth-child(2) { animation-direction: reverse; }

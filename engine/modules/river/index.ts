@@ -5,7 +5,7 @@
 // river side during the main game (free Road Building roads stay allowed, RIV edge case).
 
 import type { RulesModule } from '../api.ts';
-import { fail, myPending, needFree, ok } from '../api.ts';
+import { fail, myPending, needFree, ok, opt } from '../api.ts';
 import { addCoins, coins } from '../coins.ts';
 import { hexNeighbors, hexId } from '../../board.ts';
 import { legalRoadSpots, canAfford, pieceCount } from '../../rules.ts';
@@ -99,11 +99,11 @@ export function richest(s: GameState): number | null {
   return max >= 1 && purse.filter((c) => c === max).length === 1 ? purse.indexOf(max) : null;
 }
 
-/** Fewest coins, not everyone equal, and after the first full round of main turns. */
+/** Fewest coins, not everyone equal, and (option penaltyLater, on by default) after the first full round of main turns. */
 export function isPoorest(s: GameState, seat: number): boolean {
   const purse = s.players.map((p) => coins(s, p.seat));
   const [min, max] = [Math.min(...purse), Math.max(...purse)];
-  return min !== max && purse[seat] === min && s.phase === 'main' && s.turn > s.players.length;
+  return min !== max && purse[seat] === min && s.phase === 'main' && (s.turn > s.players.length || !opt(s, 'river', 'penaltyLater'));
 }
 
 export const river: RulesModule = {
@@ -111,6 +111,7 @@ export const river: RulesModule = {
   name: 'Gold River',
   blurb: 'Build along the river for gold coins. Richest player gains a point, poorest loses one.',
   group: 'addon',
+  options: { penaltyLater: { label: 'The poorest player only loses a point after everyone has had a turn', default: true } },
 
   board(board, { rng }) {
     if (board.ext?.river?.edges) return board; // a scenario drew its own river

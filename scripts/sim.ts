@@ -208,6 +208,15 @@ for (let g = 0; g < games; g++) {
   if (rng() < 0.5) rules.turnOrderRoll = true;
   if (rng() < 0.5) rules.orderReroll = true;
   if (rng() < 0.4) rules.gentleStart = true;
+  // Module options (fog, rule toggles): each one flipped from its default a third of the time.
+  const options: Record<string, boolean | number> = {};
+  for (const m of activeModules({ modules })) {
+    for (const [k, o] of Object.entries(m.options ?? {})) {
+      if (rng() >= 1 / 3) continue;
+      options[`${m.id}.${k}`] = typeof o.default === 'boolean' ? !o.default : (o.min ?? 0) + Math.floor(rng() * ((o.max ?? 10) - (o.min ?? 0) + 1));
+    }
+  }
+  if (Object.keys(options).length) rules.options = options;
   for (const m of modules) bump(`mod:${m}`);
   let log: GameEvent[] = [createGameEvent({ players: Array.from({ length: players }, (_, i) => ({ name: `P${i}` })), seed: g, rules })];
   let state = apply(null, log[0]);

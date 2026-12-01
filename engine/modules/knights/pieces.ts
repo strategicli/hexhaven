@@ -62,15 +62,19 @@ export function knightReach(state: GameState, from: string): { moves: string[]; 
   return { moves, displaces };
 }
 
-/** KNT-37: where a knight pushed off `v` goes: an empty land corner next to it along its owner's road, or null. */
-export function retreatSpot(state: GameState, v: string, owner: number, vacated: string): string | null {
+/** KNT-37: where a knight pushed off `v` may go: empty land corners next to it along its owner's road. */
+export function retreatSpots(state: GameState, v: string, owner: number, vacated: string): string[] {
   const k = ks(state);
+  const out: string[] = [];
   for (const e of state.board.vertices[v].edges) {
     if (state.roads[e] !== owner) continue;
     const [a, b] = state.board.edges[e].vertices;
     const n = a === v ? b : a;
     if (state.buildings[n] || (k.knights[n] && n !== vacated) || !landCorner(state, n)) continue;
-    return n;
+    out.push(n);
   }
-  return null;
+  return out;
 }
+
+/** The automatic retreat (option knights.autoRetreat, on by default): the first such corner, or null. */
+export const retreatSpot = (state: GameState, v: string, owner: number, vacated: string): string | null => retreatSpots(state, v, owner, vacated)[0] ?? null;

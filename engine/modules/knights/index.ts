@@ -5,11 +5,11 @@ import type { Command, DecideResult, GameEvent, GameState, Hand, ModPending } fr
 import { RESOURCES, TERRAIN_RESOURCE } from '../../types.ts';
 import { canAfford, costOf, discardLimit, handTotal } from '../../rules.ts';
 import { shuffle } from '../../rng.ts';
-import { fail, isOn, needFree, ok, type RulesModule } from '../api.ts';
+import { fail, isOn, needFree, ok, opt, type RulesModule } from '../api.ts';
 import { CARDS, deckList } from './progress.ts';
 import { randInt } from '../../rng.ts';
 import { FACES, anyDeck, applyAttack, checkProgressLimit, drawCard, insertPrompt, loseCity, raidable, rollEvents } from './raiders.ts';
-import { canPromote, knightReach, knightSpots, promotable, readyKnights, retreatSpot } from './pieces.ts';
+import { canPromote, knightReach, knightSpots, promotable, readyKnights, retreatSpots } from './pieces.ts';
 import {
   ACTIVATE_COST, KNIGHT_COST, KNIGHTS_PER_LEVEL, knightCount, refreshLongestRoad,
   COMMODITIES, MAX_WALLS, TERRAIN_COMMODITY, TRACKS, TRACK_COMMODITY, TRACK_NAME, ABILITY_NAME, WALL_COST,
@@ -109,6 +109,12 @@ export const knights: RulesModule = {
   name: 'Keeps & Raiders',
   blurb: 'Commodities, city upgrades, knights and raider attacks. First to 13 points.',
   group: 'expansion',
+  options: {
+    blockShips: { label: 'Knights block other players’ ships too (not just roads)', default: true },
+    sleepyRobber: { label: 'Robber and pirate stay asleep until the first raider attack', default: true },
+    autoRetreat: { label: 'A pushed-off knight moves back on its own (off: its owner picks the corner)', default: true },
+    cityRemoved: { label: 'A city lost to raiders is removed outright when all 5 settlements are on the board (off: the city is spared)', default: true },
+  },
   rules: { victoryPoints: 13 },
   cards: { paper: 12, cloth: 12, coin: 12 },
 
@@ -130,7 +136,7 @@ export const knights: RulesModule = {
       metro: perTrack(() => null),
       knights: {},
       raider: 0,
-      robberActive: false,
+      robberActive: !opt(s, 'knights', 'sleepyRobber'), // COMB-15 (option)
       decks: structuredClone(s.board.ext!.knights.deckOrder),
       hands: Array.from({ length: n }, () => []),
       vpCards: Array.from({ length: n }, () => []),
@@ -221,7 +227,16 @@ export const knights: RulesModule = {
         }
         if (!reach.displaces.includes(c.vertex)) return fail('You can only push off a weaker knight you can reach');
         const victim = k.knights[c.vertex].owner;
-        return ok({ type: 'knights.knightDisplaced', seat, from: c.from, vertex: c.vertex, victim, to: retreatSpot(state, c.vertex, victim, c.from) });
+        const spots = retreatSpots(state, c.vertex, victim, c.from);
+        // Option autoRetreat off: with a real choice, the pushed knight's owner picks the corner.
+        if (spots.length > 1 && !opt(state, 'knights', 'autoRetreat')) return ok({ type: 'knights.knightDisplaced', seat, from: c.from, vertex: c.vertex, victim, to: null, spots });
+        return ok({ type: 'knights.knightDisplaced', seat, from: c.from, vertex: c.vertex, victim, to: spots[0] ?? null });
+      }
+      case 'knights.retreat': {
+        const p = mine(state, seat, 'knights.retreat') as { spots?: string[] } | undefined;
+        if (!p) return fail('No knight to move back');
+        if (!p.spots?.includes(c.vertex)) return fail('Pick one of the glowing corners');
+        return ok({ type: 'knights.retreated', seat, vertex: c.vertex });
       }
       case 'knights.chaseRobber': {
         const bad = needFree(state, seat);
@@ -316,6 +331,14 @@ export const knights: RulesModule = {
         const pushed = k.knights[ev.vertex];
         k.knights[ev.vertex] = { ...mover, active: false };
         if (pushed && ev.to) k.knights[ev.to] = pushed;
+        if (pushed && ev.spots) s.pending.push({ kind: 'knights.retreat', seat: ev.victim, knight: pushed, spots: ev.spots } as ModPending);
+        refreshLongestRoad(s);
+        break;
+      }
+      case 'knights.retreated': {
+        const p = mine(s, ev.seat, 'knights.retreat') as { knight?: (typeof k.knights)[string] } | undefined;
+        drop(s, ev.seat, 'knights.retreat');
+        if (p?.knight) k.knights[ev.vertex] = p.knight;
         refreshLongestRoad(s);
         break;
       }
@@ -427,6 +450,7 @@ export const knights: RulesModule = {
     if (p?.kind === 'knights.freeKnight' && knightCount(state, seat, (p.level as number) ?? 1) < KNIGHTS_PER_LEVEL) for (const vertex of knightSpots(state, seat)) out.push({ type: 'knights.buildKnight', vertex });
     if (p?.kind === 'knights.freePromote') for (const vertex of promotable(state, seat)) out.push({ type: 'knights.promote', vertex });
     if (p && OPTIONAL.has(p.kind)) out.push({ type: 'knights.finish' });
+    if (p?.kind === 'knights.retreat') for (const vertex of (p.spots as string[]) ?? []) out.push({ type: 'knights.retreat', vertex });
     if (p?.kind === 'knights.loseCity') for (const vertex of raidable(state, seat)) out.push({ type: 'knights.loseCity', vertex });
     if (p?.kind === 'knights.defenderPick') {
       for (const track of TRACKS) if (k.decks[track].length) out.push({ type: 'knights.defenderPick', track });
@@ -476,7 +500,8 @@ export const knights: RulesModule = {
       case 'knights.knightPromoted': return `${name(ev.seat)} promoted a knight to ${LEVEL_NAME[ev.level]}`;
       case 'knights.knightActivated': return `${name(ev.seat)} woke a knight`;
       case 'knights.knightMoved': return `${name(ev.seat)} moved a knight`;
-      case 'knights.knightDisplaced': return `${name(ev.seat)}'s knight pushed ${name(ev.victim)}'s knight ${ev.to ? 'aside' : 'off the board'}`;
+      case 'knights.knightDisplaced': return `${name(ev.seat)}'s knight pushed ${name(ev.victim)}'s knight ${ev.to ? 'aside' : ev.spots ? 'back (they pick where)' : 'off the board'}`;
+      case 'knights.retreated': return `${name(ev.seat)} moved their pushed knight back`;
       case 'knights.robberChased': return `${name(ev.seat)}'s knight chased the robber`;
       case 'knights.finished': return `${name(ev.seat)} is done with that card`;
       case 'knights.eventDie': return ev.face === 'raider' ? 'Event die: the raiders sail closer' : `Event die: ${TRACK_NAME[ev.face as Track]} gate (red die ${ev.red})`;

@@ -5,7 +5,7 @@
 import { victoryPoints } from '../../rules.ts';
 import type { GameEvent } from '../../types.ts';
 import { addCoins, coinsOn } from '../coins.ts';
-import { fail, type RulesModule } from '../api.ts';
+import { fail, opt, type RulesModule } from '../api.ts';
 import { bankResources, gotFromRoll, owedGold, pickApply, pickDecide, pickLegal, waitsForEarlierStage, sinkPicks } from '../consolation/pick.ts';
 
 export const charity: RulesModule = {
@@ -13,6 +13,7 @@ export const charity: RulesModule = {
   name: 'Underdog Coin',
   blurb: 'On a 7 or a roll nobody gains from, the last-place player gets a gold coin or a free resource.',
   group: 'catchup',
+  options: { tieNothing: { label: 'When everyone is tied for fewest points, nobody gets the coin (off: everyone does)', default: true } },
 
   init(s) {
     s.ext.charity = { total: 0, got: {} };
@@ -35,7 +36,7 @@ export const charity: RulesModule = {
     const vp = state.players.map((p) => victoryPoints(state, p.seat)); // public VP only (UND-2, COMB-27)
     const low = Math.min(...vp);
     const seats = state.players.filter((_, i) => vp[i] === low).map((p) => p.seat);
-    if (seats.length === state.players.length) return [];
+    if (seats.length === state.players.length && opt(state, 'charity', 'tieNothing')) return []; // UND-2 (option)
     const reward = coinsOn(state) ? 'coin' : 'pick';
     if (reward === 'pick' && !bankResources(state).length) return []; // UND-3
     return [{ type: 'charity.granted', seats, reward } as GameEvent];

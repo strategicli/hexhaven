@@ -122,7 +122,22 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
           </select>
         </label>
       )}
+      {warnings(on, rules.scenario).map((w) => <p key={w} class="small warn" data-testid="rules-warning">⚠️ {w}</p>)}
       <Err text={err} />
     </div>
   );
+}
+
+/** Mixes that may play badly. Boards are dealt at the start, so only a chosen board can be checked exactly. */
+function warnings(on: ModuleId[], scenario: string | undefined): string[] {
+  const out: string[] = [];
+  const sc = scenario ? SCENARIOS[scenario] : undefined;
+  if (on.includes('harbor')) {
+    const n = sc?.ports.length;
+    if (n !== undefined && n < 3) out.push(`Harbor Master: this board has only ${n} harbor${n === 1 ? '' : 's'}; it works best with 3 or more.`);
+  }
+  if (on.includes('river') && on.includes('sea') && !(sc?.ext as { river?: { edges?: unknown[] } } | undefined)?.river?.edges?.length) {
+    out.push('Gold River on an island map: small islands may leave no room for a river (then no coins come from it).');
+  }
+  return out;
 }

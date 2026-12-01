@@ -2,6 +2,7 @@
 
 import type { GameState } from '../../types.ts';
 import { activeModules } from '../index.ts';
+import { opt } from '../api.ts';
 import { edgeHexes, homeLand, knownLand, seaOf, terrainAt } from './geometry.ts';
 
 export const MAX_SHIPS = 15;
@@ -20,8 +21,8 @@ export function shipSide(state: GameState, e: string, ignore?: string): boolean 
   return hs.some((h) => terrainAt(state.board, h) === 'sea') && !hs.includes(sea.pirate);
 }
 
-/** Other rule sets that can block a corner (knights). */
-const blockers = (state: GameState) => activeModules(state.rules).filter((m) => m.id !== 'sea' && m.blocksVertex);
+// Knights (option knights.blockShips, on by default) and any other blocker stop a ship joining at a corner.
+const blockers = (state: GameState) => activeModules(state.rules).filter((m) => m.id !== 'sea' && m.blocksVertex && !(m.id === 'knights' && !opt(state, 'knights', 'blockShips')));
 
 /** Sides next to an own home or ship end: the only places a new or moved ship can connect. */
 function nearNetwork(state: GameState, seat: number, ignore?: string): string[] {

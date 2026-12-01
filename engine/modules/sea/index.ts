@@ -10,7 +10,7 @@ import { shuffle } from '../../rng.ts';
 import { advanceSetup, canAfford, costOf, refreshLongestRoad, useFreeRoad, victoryPoints } from '../../rules.ts';
 import { SCENARIOS } from '../../scenarios/index.ts';
 import { RESOURCES, TERRAIN_RESOURCE, type Board, type Command, type GameEvent, type GameState, type Hand, type Resource } from '../../types.ts';
-import { dropPending, fail, myPending, needFree, ok, type RulesModule } from '../api.ts';
+import { dropPending, fail, myPending, needFree, ok, opt, type RulesModule } from '../api.ts';
 import { generateIslandMap, portsToBoard, type SeaPlan } from './generator.ts';
 import { cfgOf, edgeHexes, homeIslandIndexes, isLandTerrain, islandsOf, knownLand, seaOf, terrainAt, type SeaCfg } from './geometry.ts';
 import { MAX_SHIPS, SHIP_COST, moveTargets, movable, onHomeIsland, setupRoadSpots, setupShipSpots, shipConnects, shipCount, shipSide, shipSpots } from './ships.ts';
@@ -107,6 +107,8 @@ export const sea: RulesModule = {
   group: 'expansion',
   options: {
     fog: { label: 'Hidden tiles: some sea tiles are face down until a ship or road reaches them', default: false },
+    setupShip: { label: 'Your second starting road may be a ship', default: true },
+    setupGold: { label: 'Gold found under fog during setup gives a resource pick', default: false },
   },
 
   board(board, { rules, rng, players }) {
@@ -161,7 +163,7 @@ export const sea: RulesModule = {
         if (state.phase === 'setup') {
           const n = state.players.length;
           if (seat !== state.current) return fail('Not your turn');
-          if (!state.setup?.vertex || state.setup.step < n) return fail('A ship can only be your second road');
+          if (!state.setup?.vertex || state.setup.step < n || !opt(state, 'sea', 'setupShip')) return fail('A ship can only be your second road');
           if (!setupShipSpots(state, state.setup.vertex).includes(edge)) return fail("You can't put a ship there");
           return ok({ type: 'sea.shipBuilt', seat, edge, free: true });
         }
@@ -177,7 +179,7 @@ export const sea: RulesModule = {
       }
       case 'sea.chooseShip': {
         // SEA-6: the second setup piece is a road or a ship; this switch tells the board which spots to offer.
-        if (state.phase !== 'setup' || seat !== state.current || !state.setup?.vertex || state.setup.step < state.players.length) return fail('There is no road or ship to choose now');
+        if (state.phase !== 'setup' || seat !== state.current || !state.setup?.vertex || state.setup.step < state.players.length || !opt(state, 'sea', 'setupShip')) return fail('There is no road or ship to choose now');
         return ok({ type: 'sea.shipChoice', seat, ship: cmd.ship === true });
       }
       case 'sea.moveShip': {
@@ -294,7 +296,7 @@ export const sea: RulesModule = {
     if (seat !== state.current) return out;
     if (state.phase === 'setup') {
       const v = state.setup?.vertex;
-      if (v && state.setup!.step >= state.players.length) {
+      if (v && state.setup!.step >= state.players.length && opt(state, 'sea', 'setupShip')) {
         out.push({ type: 'sea.chooseShip', ship: !sea.shipNext });
         if (sea.shipNext) for (const edge of setupShipSpots(state, v)) out.push({ type: 'sea.buildShip', edge });
       }
@@ -378,8 +380,8 @@ export const sea: RulesModule = {
           const res: string | null = TERRAIN_RESOURCE[tile.terrain] ?? null;
           const gift = res && bank[res] > 0 ? res : undefined;
           if (gift) bank[gift]--;
-          // Gold gives a pick, except in setup (no prompt can wait there) or with an empty bank.
-          const pick = tile.terrain === 'gold' && state.phase === 'main' && goldBank > 0;
+          // Gold gives a pick, except in setup (option setupGold, off by default) or with an empty bank.
+          const pick = tile.terrain === 'gold' && (state.phase === 'main' || opt(state, 'sea', 'setupGold')) && goldBank > 0;
           if (pick) goldBank--;
           out.push({ type: 'sea.fogRevealed', seat: e.seat, hex, terrain: tile.terrain, number: tile.number, ...(gift ? { gift } : {}), ...(pick ? { pick: true } : {}) });
         }

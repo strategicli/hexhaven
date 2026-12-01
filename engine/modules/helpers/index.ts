@@ -8,7 +8,7 @@
 import { handTotal, legalRoadSpots, pieceCount, refreshLongestRoad, robberVictims, victoryPoints } from '../../rules.ts';
 import { shuffle } from '../../rng.ts';
 import { PIECE_LIMITS, RESOURCES, type Command, type GameEvent, type GameState, type Hand, type Pending } from '../../types.ts';
-import { fail, isOn, myPending, needFree, ok, type RulesModule } from '../api.ts';
+import { fail, isOn, myPending, needFree, ok, opt, type RulesModule } from '../api.ts';
 import { MAX_SHIPS, movable, moveTargets, shipCount, shipSpots } from '../sea/ships.ts';
 import { pirateVictims } from '../sea/index.ts';
 import type { Rng } from '../../rng.ts';
@@ -41,8 +41,9 @@ interface HelperState {
 }
 export const hs = (s: GameState) => s.ext.helpers as HelperState;
 
-/** HLP-10: usable only below 7 public VP and not leading the best opponent by 2 or more. */
+/** HLP-10 (option onlyBehind, on by default): usable only below 7 public VP and not leading the best opponent by 2 or more. */
 export function eligible(s: GameState, seat: number): boolean {
+  if (!opt(s, 'helpers', 'onlyBehind')) return true;
   const mine = victoryPoints(s, seat);
   const best = Math.max(...s.players.filter((p) => p.seat !== seat).map((p) => victoryPoints(s, p.seat)));
   return mine < 7 && mine - best <= 1;
@@ -214,6 +215,7 @@ export const helpers: RulesModule = {
   name: 'Helping Hands',
   blurb: 'Players who are behind get a helper card with a once-per-turn power.',
   group: 'catchup',
+  options: { onlyBehind: { label: 'Helpers work only for players under 7 points who are not 2 or more ahead (off: everyone can use them)', default: true } },
 
   board: (board, { rng }) => ({ ...board, ext: { ...board.ext, helpers: { order: shuffle(rng, HELPER_IDS) } } }), // HLP-1
 
