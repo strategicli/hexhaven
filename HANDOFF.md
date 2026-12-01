@@ -150,7 +150,7 @@ Done: city icon (two roofs); robber 44 px beside the number, number under it fad
 
 **Hidden information is now per seat on the server.** `viewState(state, seat)` / `viewEvent(event, state, seat)` (engine/game.ts) are what `Rooms.viewFor(code, token)` sends: other hands become one count under the key `?`, other players dev cards a plain count (hidden victory-point cards stay hidden until the game is over), the dev deck a count, a stolen card is named only for thief and victim, a bought dev card only for the buyer (others get a Knight stand-in so counts still add up). The browser re-runs `viewState` after replaying an event, so the hidden state stays consistent. The SSE stream takes `?token=`. `Rooms.view(code)` is the unhidden server/test view; never send it to a person.
 
-Limits: game export keeps stolen-card and bought-card identities (a file must replay), but now blanks an unrevealed caravan vote (`publicEvent`); importing a file saved mid-vote loses that vote. Module secrets other than the caravan vote (Keeps and Raiders progress cards, Fortune Deck order in `dice.extra`) are not hidden yet. A game over shows every dev card. The Gentle start skipped 7s are not counted in the dice chart.
+Limits: game export keeps stolen-card and bought-card identities (a file must replay), but now blanks an unrevealed caravan vote (`publicEvent`); importing a file saved mid-vote loses that vote. Keeps and Raiders progress cards and the Fortune Deck order are now hidden too (see Release). A game over shows every dev card. The Gentle start skipped 7s are not counted in the dice chart.
 
 Tests: `engine/secrets.test.ts`, `server/secrets.test.ts`, `e2e/polish2.spec.ts` (writes screenshots to `C:/dev/_scratch/hexhaven-polish2-shots`; set `E2E_PORT` if another run holds 18321).
 
@@ -158,3 +158,19 @@ Tests: `engine/secrets.test.ts`, `server/secrets.test.ts`, `e2e/polish2.spec.ts`
 
 Done: 30-tile board (2 deserts, 28 tokens, 11 harbors), bank 24 and a 34-card dev deck at 5 or 6 players, seats up to 6 (lobby, colors, player strip scrolls and keeps the current player in view), Special Building Phase (room toggle `specialBuild`, on by default at 5-6; state `sbp`; a `turnEnded` event carries `sbp`; a Pass prompt in the side panel), every rule set scaled (rules in docs/EXPANSIONS.md Part 1, "5–6 players", SIX-1 to SIX-19): Open Seas 5/6-player island maps plus the Grand Fleet board, Keeps & Raiders commodities and decks, Fisherfolk 8 grounds, Oil Wells 6 wells. Computers still base-game only and pass in the phase. Sim: `scripts/sim.ts --players 2-6` (default), `scripts/botsim.ts --players 6`. Boards with a player range refuse other counts at start (room shows a warning). Old games replay unchanged (the new fields only exist in 5-6 player games).
 Left: nothing known. Phone: the 6-player sea map is small until zoomed (pinch or the + button).
+
+## Release (branch `v2/release`, from `v2/integrate` + `v2/polish2` + `v2/six`)
+
+**READY FOR FINAL REVIEW** (not merged to `main`, not deployed). `v2/polish2` merged clean; `v2/six` conflicted in `Game.tsx` only (kept both: the End turn confirm, off-turn offers and the compact primary button, plus the Special Building Phase box; trading, offers and End turn are off during the phase; the player strip scrolls to the current player).
+
+Fixes from the screenshot review:
+- **Fit** now frames the board tightly (corners plus harbor badges, 6 units margin) instead of a fixed 70-unit pad, so the board fills the board area on phone and desktop (4-player about 90% x 94%, 6-player sea about 99% x 89% at 390 px; the rest is the shape of the map).
+- **Toasts** sit under the status line (measured), left of the zoom buttons, never over the player strip; tap one to dismiss it (they also fade after 4.5 s).
+- **City** is a tall pointed tower plus a low gabled hall, about 1.4x the house, same colours and outline.
+- **Hidden info:** new per-seat module hooks `viewState` / `viewEvent` (`engine/modules/api.ts`, called from `viewState` / `viewEvent` in game.ts). Keeps and Raiders: other players' progress cards and all three deck orders (also the copy in `board.ext`) show as `?` stand-ins; a drawn or discarded card is named only to its owner (victory-point cards are public), a played card is public, a Quiet Spy theft is named only to thief and victim. `knights.defenderDrew` events now carry the drawn `card` (old logs replay the same). Fortune Deck: only already-drawn cards and the count left show (`-1` stand-ins, also in `board.ext` and the roll event after a reshuffle). Tests: `engine/modules/secrets-modules.test.ts` (includes hidden replays staying equal to the server view in 6-player Special Building Phase games), `e2e/release.spec.ts` (fit fill, toast placement, dismiss, city; shots in `C:\dev\_scratch\hexhaven-release-shots`).
+
+Left / known:
+- A game export still holds the raw progress-card and deck data (a file must replay); importing is unchanged. Silver Tongue and sweep events still name the resource taken (resources, not progress cards).
+- Game over shows everything (hands, decks).
+- 6-player sea map at Fit is still small on a phone (the map is wide); pinch or + to zoom.
+- Pre-existing design-lint notes in `styles.css` (a side accent border, a layout transition) were left alone.
