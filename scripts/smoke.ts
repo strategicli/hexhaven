@@ -131,7 +131,7 @@ try {
   const file = await call('GET', `/api/rooms/${host.code}/export?token=${host.token}`);
   assert.equal(file.format, 'hexhaven-game');
   const imported = await call('POST', '/api/rooms/import?seat=0', file);
-  const reloaded = await call('GET', `/api/rooms/${imported.code}`);
+  const reloaded = await call('GET', `/api/rooms/${imported.code}`, undefined, imported.token); // same seat, same view
   assert.deepEqual(reloaded.room.state, after.room.state);
 
   await stream.stop();

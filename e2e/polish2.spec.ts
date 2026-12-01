@@ -157,6 +157,7 @@ test('hidden cards, stolen-card alerts, end-turn confirm, off-turn offer, city, 
   const publicPoints = victoryPoints(seenByAfter, B);
   await expect(pa.getByTestId(`vp-${B}`)).toHaveText(String(publicPoints)); // others: what anyone can count
   await expect(pb.getByTestId(`vp-${B}`)).toHaveText(String(publicPoints + sb.players[B].dev.vp)); // me: the true total
+  for (const p of [pa, pb]) await expect(p.getByTestId('toasts')).toBeHidden({ timeout: 10_000 }); // let the pop-ups clear so the strip shows
   await shot(pa, 'player-strip-others');
   await shot(pb, 'player-strip-own');
 
