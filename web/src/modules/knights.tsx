@@ -195,12 +195,10 @@ function Panel(view: ViewProps) {
 function HandExtra({ state, me }: ViewProps) {
   const st = k(state);
   if (!st) return null;
-  const face = state.dice?.extra?.event as string | undefined;
   return (
     <p class="small hand-meta" data-testid="knights-hand">
       <span><Icon name="cards" size={14} /> Progress {st.hands[me].length}/4</span>
       <span>⛵ Raiders {st.raider}/7</span>
-      {state.dice && <span>Red die <b style={{ color: '#c62828' }}>{state.dice.white[1]}</b>{face ? `, ${FACE_TEXT[face]}` : ''}</span>}
     </p>
   );
 }
@@ -284,6 +282,8 @@ export const knights: WebModule = {
   boardOver: Pieces,
   buildItems,
   handExtra: HandExtra,
+  redDie: true, // KNT-41
+  diceExtra: (state) => FACE_TEXT[state.dice?.extra?.event as string] ?? null,
   panel: Panel,
   prompt: Prompt,
   promptText: (p, mine, who) => PROMPT_TEXT[p.kind]?.(who, mine, p) ?? (mine ? 'Your move' : `Waiting for ${who}`),

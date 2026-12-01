@@ -74,6 +74,10 @@ export interface WebModule {
   hideBase?: ('devCard' | 'devCards')[];
   /** Small row under the hand (fish tokens, coins, progress-card count). */
   handExtra?: ComponentType<ViewProps>;
+  /** Text beside the dice in the status bar (e.g. the event die face). Keep it to a few words. */
+  diceExtra?: (state: GameState) => string | null;
+  /** True when this rule set reads the second number die as a red die (it is drawn red). */
+  redDie?: boolean;
   /** Section in the Cards tab (progress cards, improvements, helpers, fish spending). */
   panel?: ComponentType<ViewProps>;
   /** Picker for one of this module's prompts addressed to me. */

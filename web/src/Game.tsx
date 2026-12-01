@@ -324,7 +324,8 @@ export function Game(props: GameProps) {
         <span class="grow">{status}</span>
         {state.dice && (
           <span class="dice" data-testid="dice" aria-label={`Rolled ${state.dice.total}`}>
-            <Dice dice={state.dice.white} rollKey={`t${state.turn}:${state.dice.white}`} size={40} total={state.dice.total} />
+            <Dice dice={state.dice.white} rollKey={`t${state.turn}:${state.dice.white}`} size={40} total={state.dice.total} red={mods.some((m) => m.redDie)} />
+            {mods.map((m) => m.diceExtra?.(state)).filter(Boolean).map((t) => <small key={t} class="dice-extra" data-testid="dice-extra">{t}</small>)}
           </span>
         )}
       </div>
