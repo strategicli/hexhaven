@@ -17,8 +17,8 @@ or screen), **Rule set**, **Stand-in now**, **Status** (needed / in progress / d
 | Fog tile (face down) | Mist or cloud over water, clearly "unknown" | Board | Open Seas | drawn mist pattern with a ? in sea.tsx | needed |
 | Lake tile | Calm round lake with reeds, replaces the desert | Board | Fisherfolk | none yet | needed |
 | Fishing ground overlay | Small boats or a fish shoal on sea, with room for a number token | Board | Fisherfolk | none yet | needed |
-| River overlay | A winding river drawn along tile sides | Board | Gold River | none yet | needed |
-| Oasis | Palm-ringed pool on the desert | Board | Desert Caravans | none yet | needed |
+| River overlay | A winding river drawn along tile sides | Board | Gold River | blue and gold dashed lines on river sides | needed |
+| Oasis | Palm-ringed pool on the desert | Board | Desert Caravans | green dashed ring on the desert tile | needed |
 
 ## Pieces (in player color; must read at about 20 px)
 
@@ -31,12 +31,14 @@ or screen), **Rule set**, **Stand-in now**, **Status** (needed / in progress / d
 | Metropolis (3 kinds) | Tall tower in the track color (yellow trade, blue politics, green science) | Board | Keeps & Raiders | small block in track color | needed |
 | Merchant | Trader figure with a pack | Board tile | Keeps & Raiders | basket emoji on a player-color disc | needed |
 | Raider ship + track | Longship moving along 7 steps toward the island | Panel | Keeps & Raiders | boat emoji in 7 squares | needed |
-| Bridge | Small wooden bridge on a river side | Board | Gold River | none yet | needed |
-| Camel | Camel seen from the side, neutral color | Board sides | Desert Caravans | none yet | needed |
+| Bridge | Small wooden bridge on a river side | Board | Gold River | road line in river blue (Build tab uses the road icon) | needed |
+| Camel | Camel seen from the side, neutral color | Board sides | Desert Caravans | colored dashed line with a dot, one color per trail | needed |
 | Pollution meter | Six drops or smoke puffs that fill up toward the flood | Hand row | Oil Wells | text dots (●○) | needed |
 | Reserve token | Small vault chip, worth 1 point | Hand row, player row | Oil Wells | 🔒 and a number | needed |
 | Oil well | Small derrick or spring marker on a tile corner of a land tile | Board | Oil Wells | none yet | needed |
 | Island bonus token | Little flag or star marking a claimed island | Board / player row | Open Seas | drawn pennant flag in sea.tsx | needed |
+| Camel trail end marker (3) | Numbered tip in three trail colors (1, 2, 3) showing where each trail grows next | Board corners | Desert Caravans | dark circle with a number, colored ring | needed |
+| Harbor points marker | Small anchor with a number, shown on a player's row | Player row | Harbor Master | `flag` icon + number | needed |
 
 ## Cards and tokens (portrait about 2:3, same family as the resource cards)
 
@@ -50,11 +52,11 @@ or screen), **Rule set**, **Stand-in now**, **Status** (needed / in progress / d
 | Event die faces | Raider ship face and three gate faces (yellow, blue, green) | Status bar | Keeps & Raiders | emoji text in hand row (no status-bar slot yet) | needed |
 | Fish counter | A fish, used with a number | Hand row | Fisherfolk | none yet | needed |
 | Old boot | A worn boot | Hand row, player row | Fisherfolk | none yet | needed |
-| Gold coin token | A single gold coin | Hand row | Gold River, Underdog Coin | none yet | needed |
+| Gold coin token | A single gold coin | Hand row | Gold River, Underdog Coin | `hand-coins` icon | needed |
 | Fortune Deck card face | Two dice values plus room for an event picture | Status bar | Fortune Deck | none yet | needed |
 | Fortune Deck event pictures (~10) | One small scene per event card (see Part 1, Fortune Deck) | Status bar | Fortune Deck | none yet | needed |
 | Helper portraits (10) | One friendly character per helper (see Part 1, Helping Hands) | Cards tab | Helping Hands | none yet | needed |
-| Harbor Master badge | Anchor with a ribbon | Player row | Harbor Master | none yet | needed |
+| Harbor Master badge | Anchor with a ribbon | Player row | Harbor Master | `crown` icon + text | needed |
 | Defender badge | Shield with a star | Player row | Keeps & Raiders | 🛡️ | needed |
 | Progress card pictures (21) | One small scene per card (Market Stall, Road Crew, Recruit Pair, Inventor, ...; see Part 1 deck tables) | Cards tab | Keeps & Raiders | name + colored dot | needed |
 | Metropolis badge | Small tower, tinted per track | Player row, improvements table | Keeps & Raiders | 🏛️ | needed |
@@ -67,7 +69,7 @@ or screen), **Rule set**, **Stand-in now**, **Status** (needed / in progress / d
 | Knight icon | Shield | Build tab | Keeps & Raiders | `sword` | needed |
 | Wall icon | Castle wall | Build tab | Keeps & Raiders | `buildings` | needed |
 | Improvement icon | Up-arrow on a building | Build tab | Keeps & Raiders | `storefront` | needed |
-| Camel icon | Camel | Vote prompt | Desert Caravans | none yet | needed |
+| Camel icon | Camel | Vote prompt | Desert Caravans | `path` icon | needed |
 | Rule-set icons (11) | One small mark per rule set for the lobby list | Lobby | all | `cards` | needed |
 
 ## Base-game polish (stand-ins)
