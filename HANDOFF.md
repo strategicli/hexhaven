@@ -80,3 +80,8 @@ hooks). Re-run `npm run sim:mods` after each merge: random mixes catch interacti
 ## Core requests (builders write here; the lead handles them)
 
 _None yet._
+
+## Notes from workstream E
+
+- **Sim freeze (core bug, not E):** `npm run sim:mods` (`--mix`) can hang forever in `discardOptions` (engine/game.ts) when `admin.setHand` shrinks a hand during a discard prompt (seen in game 130). E ran the other check steps (typecheck, tests, sim, sim:bots:quick, smoke) and its own module sims instead.
+- The `knights` stub alone (13 points to win, no knight code) never ends some sim games; expected until workstream B lands.
