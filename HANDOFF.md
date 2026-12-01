@@ -21,7 +21,7 @@ Full rules and builder briefs: `docs/EXPANSIONS.md`. Art list: `docs/ART_NEEDED.
 
 | Id | Rule sets | Branch | Status |
 |---|---|---|---|
-| A | Open Seas (`sea`) | `v2/sea` | stub only |
+| A | Open Seas (`sea`) | `v2/sea` | engine + tests + web UI + 4 boards done; see "Workstream A notes" below (final review and screenshots pending) |
 | B | Keeps & Raiders (`knights`) | `v2/knights` | stub only |
 | C | Fisherfolk (`fish`), Oil Wells (`oil`) | `v2/fish-oil` | stub only |
 | D | Gold River (`river`), Desert Caravans (`caravan`), Harbor Master (`harbor`) | `v2/river-caravan` | stub only |
@@ -79,4 +79,19 @@ hooks). Re-run `npm run sim:mods` after each merge: random mixes catch interacti
 
 ## Core requests (builders write here; the lead handles them)
 
-_None yet._
+### Workstream A (Open Seas, `sea`)
+
+1. **Road Building prompt can be stuck by ships.** `finalize()` in `engine/game.ts` closes a free-roads prompt only when `legalRoadSpots()` is empty, but that function does not know a side may hold a ship. The sea module works around it (its `afterCommand` emits `promptCleared` when the only free sides carry ships). Clean fix: let `legalRoadSpots` ask modules (new hook, e.g. `blocksEdge(state, seat, edge)`), or have `finalize` filter `legalRoadSpots` through `guardError`.
+2. **`refreshLongestRoad` is private to `engine/game.ts`.** `sea` needs the same refresh after a ship is built or moved, so it holds a copy (`refreshLongestRoad` in `engine/modules/sea/index.ts`). Please export one version from `rules.ts` and delete the copy.
+3. **Setup advance is duplicated.** The second setup road may be a ship; `sea.shipBuilt` replays the core's `roadBuilt` setup bookkeeping (step, current seat, phase main). Exporting `advanceSetup(s)` from `game.ts` would remove that copy.
+4. **The fuzz sim never sets module options.** `scripts/sim.ts` should randomly set declared options (for example `sea.fog`) so the random fog map is fuzzed. Today fog is only played on the Hidden Coast board (it forces fog on), reached 50% of the time a sea game uses a board.
+5. **Sim cost with ships.** Long ship routes make the core's longest-trail search (`longestRoadLength`) and the per-event deep copy of `state.ext` the main cost: `--modules sea` runs about 1 s a game (base game about 0.03 s). Per-module copy-on-write for `ext` (the `ponytail:` note in `apply`) would help most.
+
+### Workstream A notes (for the lead and the combined-play pass)
+
+- **Files:** `engine/modules/sea/{index,geometry,ships,generator}.ts`, tests `engine/modules/sea/sea.test.ts`, boards `engine/scenarios/sea-{first-voyage,twin-shores,spice-chain,hidden-coast}.json` (import lines added to `engine/scenarios/index.ts`), UI `web/src/modules/sea.tsx`.
+- **Decisions where the spec was open:** (a) setup round 2: a small "Road / Ship" switch (command `sea.chooseShip`) decides which spots the board offers, because a coastal side is valid for both; (b) no gold pick is offered for a gold tile revealed during setup (nothing can wait there); a gift resource is still given; (c) a road or house may not go on a side or corner that touches only fog and sea (so a reveal can never put it on open sea); (d) `legal()` lists at most 20 `sea.moveShip` commands (spec), the UI move picker therefore shows at most those; (e) hand-made boards have a one-tile sea margin, so sea counts are higher than the spec's approximate figures (35 to 55 sea tiles); (f) generated fog boards shuffle the stack across the hidden tiles (SEA-30), so revealed land may touch other islands (it simply merges them, SEA-33).
+- **Knights (COMB-3):** when a ship is built or moved, `sea` asks the other modules' `blocksVertex` for each corner, so a knight (or any later blocker) on a corner stops a ship joining there. The knights module must make its own knights refuse to stand where it needs to (ships never block a knight spot).
+- **Fisherfolk (COMB-4):** the pirate may stand on a numbered fishing-ground sea tile; nothing in `sea` forbids it.
+- **Not done:** phone/desktop screenshots of the UI (see the final report), 5-6 player boards (out of scope).
+
