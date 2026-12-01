@@ -69,6 +69,7 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
   mySeatRef.current = mySeat;
 
   // Who am I in this room? Also fetches the freshest room, so my own moves show without waiting for the stream.
+  let tries = 0;
   const refreshMe = async () => {
     if (!getToken(code)) return;
     try {
@@ -79,7 +80,10 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
     } catch (e) {
       // Only a real "you are not seated here" answer forgets the seat. A network or server hiccup must not
       // turn a player into a spectator (no Roll button, "Brandon's turn" instead of "Your turn") for good.
-      if ((e as Error).message !== 'Not seated in this room') return;
+      if ((e as { status?: number }).status !== 401) {
+        if (tries++ < 5) setTimeout(refreshMe, 2000); // blip: try again
+        return;
+      }
       clearToken(code);
       setMySeat(null);
     }
@@ -96,6 +100,7 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
         setRoom(m.room);
         setChat(m.chat);
       } else if (m.kind === 'room') {
+        if (mySeatRef.current === null && getToken(code)) refreshMe();
         setRoom(m.room);
         const me = m.room.seats.find((s: { seat: number }) => s.seat === mySeatRef.current);
         if (me) setIsAdmin(me.admin);
