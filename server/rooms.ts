@@ -438,7 +438,7 @@ function toView(r: Loaded): RoomView {
     seats: r.seats.map((s) => ({ seat: s.seat, name: s.name, color: s.color, admin: !!s.admin, claimed: s.token !== null, bot: (s.bot as BotLevel | null) ?? null })),
     rules: r.rules,
     state: r.state,
-    log: r.log,
+    log: r.log.slice(), // a snapshot: runBots keeps pushing onto r.log, and a held view must not grow under its holder (the stream diffs views by log length)
   };
 }
 

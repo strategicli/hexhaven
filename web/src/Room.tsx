@@ -76,7 +76,10 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
       setMySeat(r.me?.seat ?? null);
       setIsAdmin(!!r.me?.admin);
       setRoom(r.room);
-    } catch {
+    } catch (e) {
+      // Only a real "you are not seated here" answer forgets the seat. A network or server hiccup must not
+      // turn a player into a spectator (no Roll button, "Brandon's turn" instead of "Your turn") for good.
+      if ((e as Error).message !== 'Not seated in this room') return;
       clearToken(code);
       setMySeat(null);
     }
