@@ -5,7 +5,7 @@
 import { useState } from 'preact/hooks';
 import { RESOURCES, type GameState, type ModPending, type Resource } from '../../../engine/index.ts';
 import { islandsOf, seaOf } from '../../../engine/modules/sea/geometry.ts';
-import { MAX_SHIPS, SHIP_COST, shipCount } from '../../../engine/modules/sea/ships.ts';
+import { MAX_SHIPS, SHIP_COST, setupShipSpots, shipCount } from '../../../engine/modules/sea/ships.ts';
 import { Icon } from '../icons.tsx';
 import { Err, ICON, LABEL, RES_COLOR, useRun } from '../util.tsx';
 import type { BoardLayerProps, ViewProps, WebModule } from './api.ts';
@@ -70,7 +70,7 @@ function SeaOver({ state, px, center, size }: BoardLayerProps) {
         const [a, b] = e.split('|').map(px);
         const deg = (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI;
         const norm = deg > 90 ? deg - 180 : deg <= -90 ? deg + 180 : deg;
-        return <Boat key={e} x={(a[0] + b[0]) / 2} y={(a[1] + b[1]) / 2 - 3 * k} angle={flat(norm)} color={color(owner)} scale={1.05 * k} />;
+        return <Boat key={e} x={(a[0] + b[0]) / 2} y={(a[1] + b[1]) / 2 - 3 * k} angle={flat(norm)} color={color(owner)} scale={1.5 * k} />;
       })}
       {sea.pirate && (() => {
         const [x, y] = center(sea.pirate);
@@ -126,7 +126,7 @@ function SeaHand({ state, me, legal, send }: ViewProps) {
   const choose = legal.some((c) => c.type === 'sea.chooseShip');
   const used = shipCount(state, me);
   const pick = (ship: boolean) => (
-    <button class="chip" data-testid={ship ? 'sea-choose-ship' : 'sea-choose-road'} aria-pressed={sea.shipNext === ship} style={sea.shipNext === ship ? 'font-weight:700;outline:2px solid #ffd23f' : ''} onClick={() => run(() => send({ type: 'sea.chooseShip', ship }))}>
+    <button class="chip" disabled={ship && !!state.setup?.vertex && setupShipSpots(state, state.setup.vertex).length === 0} title={ship ? 'A ship needs a side of this house that touches the sea' : undefined} data-testid={ship ? 'sea-choose-ship' : 'sea-choose-road'} aria-pressed={sea.shipNext === ship} style={sea.shipNext === ship ? 'font-weight:700;outline:2px solid #ffd23f' : ''} onClick={() => run(() => send({ type: 'sea.chooseShip', ship }))}>
       <Icon name={ship ? 'path' : 'road-horizon'} size={16} /> {ship ? 'Ship' : 'Road'}
     </button>
   );
@@ -151,7 +151,7 @@ function SeaBadges({ state, seat }: { state: GameState; seat: number }) {
   const bonus = sea.bonus[seat] ?? 0;
   return (
     <>
-      {ships > 0 && <span class="badge" title="Ships on the board" data-testid={`ships-${seat}`}><Icon name="path" size={14} /> {ships} ships</span>}
+      {ships > 0 && <span class="badge" title="Ships on the board" data-testid={`ships-${seat}`}><Icon name="path" size={14} /> {ships} {ships === 1 ? "ship" : "ships"}</span>}
       {bonus > 0 && <span class="badge" title="Points for new islands" data-testid={`islands-${seat}`}><Icon name="flag" size={14} /> Islands +{bonus}</span>}
     </>
   );
