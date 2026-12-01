@@ -7,7 +7,7 @@ import { RESOURCES, type GameState, type ModPending, type Resource } from '../..
 import { islandsOf, seaOf } from '../../../engine/modules/sea/geometry.ts';
 import { shipCost, shipLimit, setupShipSpots, shipCount } from '../../../engine/modules/sea/ships.ts';
 import { Icon } from '../icons.tsx';
-import { Err, ICON, LABEL, RES_COLOR, useRun } from '../util.tsx';
+import { Err, LABEL, RES_COLOR, ResIcon, useRun } from '../util.tsx';
 import type { BoardLayerProps, ViewProps, WebModule } from './api.ts';
 
 const SeaDefs = () => (
@@ -103,7 +103,7 @@ function GoldPicker({ state, send, pending }: ViewProps & { pending: ModPending 
       <div class="res-row">
         {RESOURCES.map((r) => (
           <button key={r} class={`res ${tally(r) ? 'on' : ''}`} data-testid={`gold-pick-${r}`} disabled={picks.length >= need || state.bank[r] <= tally(r)} style={{ '--c': RES_COLOR[r] }} onClick={() => setPicks([...picks, r])}>
-            <span class="em">{ICON[r]}</span><span>{LABEL[r]}</span><b>{tally(r) || ''}</b>
+            <span class="em"><ResIcon r={r} /></span><span>{LABEL[r]}</span><b>{tally(r) || ''}</b>
           </button>
         ))}
       </div>

@@ -1,9 +1,10 @@
 // UI for Oil Wells (oil). API: web/src/modules/api.ts. Rules: docs/EXPANSIONS.md "Oil Wells".
 
+import { Fragment } from 'preact';
 import { useState } from 'preact/hooks';
 import { RESOURCES, type GameState, type ModCommand } from '../../../engine/index.ts';
 import { destroyedOf, disasterAt, maxReserve, officialOil, oilCap, trackLength, type OilState } from '../../../engine/modules/oil/index.ts';
-import { Err, ICON, LABEL, useRun } from '../util.tsx';
+import { CardName, Err, useRun } from '../util.tsx';
 import type { BoardLayerProps, ViewProps, WebModule } from './api.ts';
 
 const ox = (state: GameState): OilState => state.ext.oil;
@@ -58,10 +59,10 @@ function Panel({ state, me, legal, send }: ViewProps) {
       <p class="small">{officialOil(state) ? `Refine 1 oil into 2 of the same card (each one adds pollution; you hold at most ${oilCap(state)} oil). Pick the card twice:` : 'Refine 1 oil into any 2 resources (twice a turn; each one adds pollution). Pick two:'}</p>
       <div class="chips">
         {RESOURCES.map((r) => (
-          <button key={r} class="chip" disabled={pick.length >= 2} onClick={() => setPick([...pick, r])}>{ICON[r]} {LABEL[r]}</button>
+          <button key={r} class="chip" disabled={pick.length >= 2} onClick={() => setPick([...pick, r])}><CardName r={r} /></button>
         ))}
       </div>
-      <p class="small" data-testid="oil-pick">{pick.length ? pick.map((r) => ICON[r]).join(' + ') : 'Nothing picked yet.'}</p>
+      <p class="small" data-testid="oil-pick">{pick.length ? pick.map((r, i) => <Fragment key={i}>{i > 0 && ' + '}<CardName r={r} /></Fragment>) : 'Nothing picked yet.'}</p>
       <div class="chips">
         <button class="chip good" data-testid="oil-refine" disabled={!refine} onClick={() => run(async () => { await send(refine!); setPick([]); })}>Refine</button>
         <button class="chip" disabled={!pick.length} onClick={() => setPick([])}>Clear</button>

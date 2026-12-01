@@ -4,14 +4,15 @@
 import '../../../engine/index.ts'; // first, so the engine finishes loading before its module files
 import type { Command, ModPending } from '../../../engine/index.ts';
 import { EVENT_NAMES } from '../../../engine/modules/eventDeck/index.ts';
-import { Err, ICON, LABEL, useRun } from '../util.tsx';
+import type { ComponentChildren } from 'preact';
+import { CardName, Err, useRun } from '../util.tsx';
 import type { ViewProps, WebModule } from './api.ts';
 
-const card = (k: unknown) => `${ICON[k as string] ?? ''} ${LABEL[k as string] ?? k}`;
+const card = (k: unknown) => <CardName r={k as string} />;
 
-function label(cmd: Command): string {
+function label(cmd: Command): ComponentChildren {
   const c = cmd as Record<string, unknown>;
-  if (c.type === 'eventDeck.swap') return c.give ? `Swap ${card(c.give)} for ${card(c.take)}` : 'Keep my hand';
+  if (c.type === 'eventDeck.swap') return c.give ? <>Swap {card(c.give)} for {card(c.take)}</> : 'Keep my hand';
   if ('resource' in c) return c.resource ? card(c.resource) : 'No thanks';
   return card(c.card);
 }

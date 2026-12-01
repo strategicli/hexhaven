@@ -5,7 +5,7 @@
 import { RESOURCES, coins, opt } from '../../../engine/index.ts';
 import { bridgeCost, buyCost, coinRatio, isPoorest, richest, riverEdges } from '../../../engine/modules/river/index.ts';
 import { Icon } from '../icons.tsx';
-import { Err, ICON, LABEL, useRun } from '../util.tsx';
+import { CardName, Err, useRun } from '../util.tsx';
 import type { BoardLayerProps, ViewProps, WebModule } from './api.ts';
 
 const GOLD = '#f2c94c';
@@ -48,7 +48,7 @@ function Shop({ state, me, legal, send }: ViewProps) {
             const can = legal.some((c) => c.type === 'river.buy' && c.resource === r);
             return (
               <button key={r} class="chip" disabled={!can} data-testid={`river-buy-${r}`} onClick={() => run(() => send({ type: 'river.buy', resource: r }))}>
-                {ICON[r]} Buy {LABEL[r]}
+                Buy <CardName r={r} />
               </button>
             );
           })}
@@ -60,7 +60,7 @@ function Shop({ state, me, legal, send }: ViewProps) {
             const can = legal.some((c) => c.type === 'river.buyCoin' && c.give === r);
             return (
               <button key={r} class="chip" disabled={!can} data-testid={`river-coin-${r}`} onClick={() => run(() => send({ type: 'river.buyCoin', give: r }))}>
-                {ICON[r]} {coinRatio(state, me)} {LABEL[r]} for 1 coin
+                {coinRatio(state, me)} <CardName r={r} /> for 1 coin
               </button>
             );
           })}

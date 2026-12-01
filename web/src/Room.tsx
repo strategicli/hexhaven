@@ -7,7 +7,7 @@ import { useFamily, WhoAmI } from './family.tsx';
 import { Game } from './Game.tsx';
 import { Icon } from './icons.tsx';
 import { Toasts, toastsFor, type Toast } from './Toasts.tsx';
-import { Err, useRun } from './util.tsx';
+import { Err, prettyLog, tileName, useRun } from './util.tsx';
 import { RoomSettings } from './RoomSettings.tsx';
 
 /** Pause between computer moves, so each placement, roll and turn can be seen (0.3 s to 2.5 s; Instant has none). */
@@ -21,23 +21,42 @@ const readSpeed = (): Speed | null => {
   return v === 'slowest' || v === 'slow' || v === 'normal' || v === 'fast' || v === 'instant' ? v : null;
 };
 
+/** What a player is about to do, shown before their move appears ("is rolling…"). */
+const DOING: Record<string, string> = {
+  rolled: 'is rolling', orderRolled: 'is rolling for turn order',
+  settlementBuilt: 'is building a settlement', roadBuilt: 'is building a road', cityBuilt: 'is building a city',
+  tradeOffered: 'is making a trade offer', tradeResponded: 'is answering a trade offer', tradeCompleted: 'is trading',
+  tradeCancelled: 'is withdrawing a trade offer', bankTraded: 'is trading with the bank',
+  devBought: 'is buying a development card', devPlayed: 'is playing a development card',
+  robberMoved: 'is moving the robber', stolen: 'is choosing who to rob', discarded: 'is choosing cards to give up',
+  turnEnded: 'is ending their turn',
+};
+
 /**
  * The server plays computer moves in one go, so a room update can carry many moves at once. Replay them one
- * at a time, applying each move's event to the board (setup placements, rolls, builds) about 0.75 s apart.
+ * at a time in two beats each: "Computer 2 is rolling…", then the move lands with "Computer 2 rolled 5", each
+ * beat held for the chosen speed. Another person's move is narrated for a few seconds without any pause.
  * Anything it cannot replay safely (an undo, an old log without events) just jumps to the new state.
  */
-function useReplay(room: RoomView | null, speed: Speed): { view: RoomView | null; thinking: string | null } {
+function useReplay(room: RoomView | null, speed: Speed): { view: RoomView | null; thinking: string | null; narration: string | null } {
   const [view, setView] = useState<RoomView | null>(null);
   const viewRef = useRef<RoomView | null>(null);
   const handled = useRef(-1);
   const handledFor = useRef<number | null | undefined>(undefined);
   const timer = useRef<number>(0);
+  const fade = useRef<number>(0);
   const [thinking, setThinking] = useState<string | null>(null);
+  const [narration, setNarration] = useState<string | null>(null);
   const speedRef = useRef(speed);
   speedRef.current = speed;
   const show = (v: RoomView) => {
     viewRef.current = v;
     setView(v);
+  };
+  const say = (text: string | null, holdMs = 0) => {
+    clearTimeout(fade.current);
+    setNarration(text);
+    if (text && holdMs) fade.current = window.setTimeout(() => setNarration(null), holdMs);
   };
   useEffect(() => {
     // Older or repeated updates (a slow fetch landing after the stream) must not replay or roll the board back.
@@ -46,28 +65,33 @@ function useReplay(room: RoomView | null, speed: Speed): { view: RoomView | null
     handled.current = room.version;
     handledFor.current = room.viewer;
     clearTimeout(timer.current);
+    const cur = viewRef.current;
+    const seen = cur?.log.at(-1)?.seq ?? 0;
+    const fresh = room.log.filter((l) => l.seq > seen);
+    const who = (seat: number | null) => room.seats.find((x) => x.seat === seat)?.name ?? 'The computer';
+    const robberAt = (st: GameState) => tileName(st.board.hexes.find((h) => h.id === st.board.robber));
     const jump = () => {
       setThinking(null);
       show(room);
+      // Someone else's move: say what they did for a few seconds (my own moves need no telling).
+      const last = [...fresh].reverse().find((l) => !l.reverted && l.seat !== room.viewer);
+      if (last && cur?.state && room.state) say(prettyLog(last.text, last.ev?.type === 'robberMoved' ? robberAt(room.state) : ''), 5000);
+      else if (fresh.length) say(null); // an update with nothing new keeps the line being shown
     };
-    const cur = viewRef.current;
     if (!cur?.state || !room.state || speedRef.current === 'instant') return jump();
-    const seen = cur.log.at(-1)?.seq ?? 0;
-    const fresh = room.log.filter((l) => l.seq > seen);
     const undoneNow = (r: RoomView) => r.log.filter((l) => l.reverted).length;
     if (!fresh.some((l) => l.bot) || room.log.length < cur.log.length || fresh.some((l) => !l.ev || l.reverted) || undoneNow(room) !== undoneNow(cur)) return jump();
-    const steps: { state: GameState; seq: number; bot: boolean; seat: number | null; roll: boolean }[] = [];
+    const steps: { state: GameState; seq: number; bot: boolean; seat: number | null; type: string; text: string }[] = [];
     let st = cur.state;
     try {
       for (const l of fresh) {
         st = viewState(apply(st, l.ev!), room.viewer ?? null); // events arrive already hidden for me; this keeps other hands to a plain count
-        steps.push({ state: st, seq: l.seq, bot: l.bot, seat: l.seat, roll: l.ev!.type === 'rolled' });
+        steps.push({ state: st, seq: l.seq, bot: l.bot, seat: l.seat, type: l.ev!.type, text: l.text });
       }
     } catch {
       return jump();
     }
     if (st.seq !== room.state.seq) return jump();
-    const who = (seat: number | null) => room.seats.find((x) => x.seat === seat)?.name ?? 'The computer';
     const botCount = steps.filter((x) => x.bot).length;
     const base = STEP_MS[speedRef.current];
     const delay = base >= 1500 ? base : Math.max(Math.min(base, 250), Math.min(base, (base * 21) / botCount)); // a very long computer turn speeds up (the slow settings keep their pace)
@@ -76,19 +100,28 @@ function useReplay(room: RoomView | null, speed: Speed): { view: RoomView | null
     let i = 0;
     while (i < steps.length && !steps[i].bot) i++;
     if (i > 0) show(part(i - 1));
+    let before = true; // first beat of a step: "is rolling…"
     const tick = () => {
       if (i >= steps.length) return jump();
+      const s = steps[i];
+      if (before && s.bot) {
+        before = false;
+        setThinking(who(s.seat));
+        say(`${who(s.seat)} ${DOING[s.type] ?? 'is thinking'}…`);
+        timer.current = window.setTimeout(tick, Math.round(delay * 0.6));
+        return;
+      }
       show(part(i));
+      say(prettyLog(s.text, s.type === 'robberMoved' ? robberAt(s.state) : ''));
       i++;
-      if (i >= steps.length) return jump();
-      setThinking(steps[i].bot ? who(steps[i].seat) : null);
-      timer.current = window.setTimeout(tick, steps[i - 1].roll ? delay * 2 : delay);
+      before = true;
+      if (!s.bot) setThinking(null); // another person's move inside the batch: no computer hourglass, and only a short beat
+      timer.current = window.setTimeout(tick, !s.bot ? Math.min(delay, 250) : s.type === 'rolled' ? delay * 2 : delay); // the last line is held too, then the live room takes over
     };
-    setThinking(who(steps[i].seat));
-    timer.current = window.setTimeout(tick, delay);
+    tick();
   }, [room]);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  return { view, thinking };
+  useEffect(() => () => (clearTimeout(timer.current), clearTimeout(fade.current)), []);
+  return { view, thinking, narration };
 }
 
 /** Moves the board can show before the server answers (no dice, cards or other chance in them). */
@@ -130,7 +163,7 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
   const [muted, setMutedState] = useState(isMuted());
   const [localSpeed, setLocalSpeed] = useState<Speed | null>(readSpeed());
   const speed: Speed = localSpeed ?? room?.rules.botSpeed ?? 'normal';
-  const { view: replayed, thinking } = useReplay(room, speed);
+  const { view: replayed, thinking, narration } = useReplay(room, speed);
   const [optim, setOptim] = useState<{ state: GameState; base: number } | null>(null);
   const mySeatRef = useRef<number | null>(null);
   mySeatRef.current = mySeat;
@@ -292,7 +325,7 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
       {!view.state ? (
         <Lobby room={view} code={code} mySeat={mySeat} isAdmin={isAdmin} onJoined={refreshMe} />
       ) : (
-        <Game room={view} code={code} mySeat={mySeat} isAdmin={isAdmin} chat={chat} thinking={thinking} send={send} discs={discs} onChanged={refreshMe} />
+        <Game room={view} code={code} mySeat={mySeat} isAdmin={isAdmin} chat={chat} thinking={thinking} narration={narration} send={send} discs={discs} onChanged={refreshMe} />
       )}
     </div>
   );
@@ -358,6 +391,15 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
           </li>
         ))}
       </ul>
+      {isAdmin && !full && (
+        <div class="add-bot row" data-testid="add-bot">
+          <span class="small" aria-hidden="true"><Icon name="robot" size={16} /> Add</span>
+          {(['easy', 'medium', 'hard'] as const).map((l) => (
+            <button key={l} class="chip" aria-label={`Add ${l} computer player`} data-testid={`add-bot-${l}`} onClick={() => change(runBot, () => api.addBot(code, l))}><Icon name="plus" size={14} /> {l[0].toUpperCase() + l.slice(1)}</button>
+          ))}
+          <Err text={botErr} />
+        </div>
+      )}
       {mySeat === null && (
         <>
           <WhoAmI family={family} name={name} setName={setName} />
@@ -371,17 +413,6 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
       )}
       <BoardPreview room={room} code={code} isAdmin={isAdmin} onChanged={refresh} />
       <RoomSettings room={room} code={code} isAdmin={isAdmin} onChanged={refresh} />
-      {isAdmin && !full && (
-        <div class="box" data-testid="add-bot">
-          <h3><Icon name="robot" /> Add computer player</h3>
-          <div class="row">
-            {(['easy', 'medium', 'hard'] as const).map((l) => (
-              <button key={l} data-testid={`add-bot-${l}`} onClick={() => change(runBot, () => api.addBot(code, l))}><Icon name="plus" /> {l[0].toUpperCase() + l.slice(1)}</button>
-            ))}
-          </div>
-          <Err text={botErr} />
-        </div>
-      )}
       <button data-testid="copy-link" onClick={copyLink}><Icon name="copy" /> Copy invite link</button>
       {copied && <p class={copied === 'Copied' ? 'ok small' : 'err'} role="status" data-testid="copy-result"><Icon name={copied === 'Copied' ? 'check-circle' : 'prohibit'} size={16} /> {copied}</p>}
       <p class="muted small">{link}</p>

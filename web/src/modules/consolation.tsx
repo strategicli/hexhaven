@@ -5,7 +5,7 @@ import { PromptBox } from './eventDeck.tsx';
 import type { ViewProps, WebModule } from './api.ts';
 
 const Prompt = (p: ViewProps & { pending: ModPending }) => (
-  <PromptBox view={p} pending={p.pending} title="Consolation prize" hint="That roll gave you nothing. Take 1 resource from the bank, or pass." />
+  <PromptBox view={p} pending={p.pending} title="Consolation prize" hint="You are in last place and that roll gave you nothing. Take 1 resource from the bank, or pass." />
 );
 
 export const consolation: WebModule = {

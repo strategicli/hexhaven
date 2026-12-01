@@ -12,6 +12,8 @@ export const HAS_ART = new Set(['brick', 'lumber', 'wool', 'grain', 'ore']);
 /** A card's small picture (replaces the old emoji). Give `alt` where no word sits beside it. */
 export const ResIcon = ({ r, alt = '' }: { r: string; alt?: string }) =>
   HAS_ART.has(r) ? <img class="res-img" src={art(`icon-${r}`)} alt={alt} width={24} height={24} /> : <span class="res-emoji" aria-label={alt || undefined}>{ICON[r] ?? '?'}</span>;
+/** A card's picture and name, for buttons and prompts (one look everywhere a card is named). */
+export const CardName = ({ r }: { r: string }) => <><ResIcon r={r} /> {LABEL[r] ?? r}</>;
 export const LABEL: Record<string, string> = { brick: 'Brick', lumber: 'Lumber', wool: 'Wool', grain: 'Grain', ore: 'Ore', gold: 'Gold coin' };
 export const RES_COLOR: Record<string, string> = { brick: '#b8532a', lumber: '#2d6a2d', wool: '#6fa84c', grain: '#b8891f', ore: '#6d6d78', gold: '#f2c94c' };
 
@@ -48,7 +50,7 @@ export function prettyLog(text: string, tile = ''): string {
       }).join('. '));
   const i = t.indexOf(' — ');
   if (i > 0) {
-    const parts = t.slice(i + 3).split('; ').map((p) => p.replace(/^(.+?) +(.+)$/, '$1 got $2'));
+    const parts = t.slice(i + 3).split('; ').map((p) => p.replace(/^(.+?) \+(.+)$/, '$1 got $2'));
     t = `${t.slice(0, i)}: ${parts.join(', ')}`;
   }
   return t;
