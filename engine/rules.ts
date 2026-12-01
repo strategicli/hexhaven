@@ -3,15 +3,37 @@
 import {
   COSTS,
   DEV_CARDS,
-  PIECE_LIMITS,
   RESOURCES,
   type Hand,
   type GameState,
   type HouseRules,
 } from './types.ts';
 import { activeModules, moduleById } from './modules/index.ts';
+import { baseDefault } from './modules/baseOptions.ts';
 
 const mods = (state: GameState) => activeModules(state.rules);
+
+/** An advanced base-game number ("base.<key>"): the room's value, else the standard one for this many players. */
+export function baseOpt(state: { rules: HouseRules; players: unknown[] }, key: string): number {
+  return state.rules.options?.[`base.${key}`] as number ?? baseDefault(key, state.players.length);
+}
+
+/** Pieces each player may have (advanced rules; standard 15 roads, 5 settlements, 4 cities). */
+export function limits(state: { rules: HouseRules; players: unknown[] }): { road: number; settlement: number; city: number } {
+  return { road: baseOpt(state, 'limitRoad'), settlement: baseOpt(state, 'limitSettlement'), city: baseOpt(state, 'limitCity') };
+}
+
+/** What a core build costs in this game (advanced rules; standard costs by default). */
+export function baseCost(state: { rules: HouseRules; players: unknown[] }, kind: string): Hand {
+  const std = (COSTS as Record<string, Hand>)[kind];
+  if (!state.rules.options) return std;
+  const out: Hand = {};
+  for (const r of RESOURCES) {
+    const n = baseOpt(state, `cost.${kind}.${r}`);
+    if (n) out[r] = n;
+  }
+  return out;
+}
 
 export function handTotal(hand: Hand): number {
   return Object.values(hand).reduce((a, b) => a + b, 0);
@@ -64,7 +86,7 @@ function reaches(state: GameState, seat: number, v: string, edge: string): boole
 }
 
 export function legalSettlementSpots(state: GameState, seat: number): string[] {
-  if (pieceCount(state, seat).settlement >= PIECE_LIMITS.settlement && state.phase !== 'setup') return [];
+  if (pieceCount(state, seat).settlement >= limits(state).settlement && state.phase !== 'setup') return [];
   const setup = state.phase === 'setup';
   return Object.keys(state.board.vertices).filter(
     (v) => vertexOpen(state, v) && (setup || state.board.vertices[v].edges.some((e) => state.roads[e] === seat) || mods(state).some((m) => m.connects?.(state, seat, v))),
@@ -72,7 +94,7 @@ export function legalSettlementSpots(state: GameState, seat: number): string[] {
 }
 
 export function legalCitySpots(state: GameState, seat: number): string[] {
-  if (pieceCount(state, seat).city >= PIECE_LIMITS.city) return [];
+  if (pieceCount(state, seat).city >= limits(state).city) return [];
   return Object.entries(state.buildings)
     .filter(([, b]) => b.owner === seat && b.kind === 'settlement')
     .map(([v]) => v);
@@ -84,7 +106,7 @@ export function legalRoadSpots(state: GameState, seat: number): string[] {
     const v = state.setup?.vertex;
     return v ? state.board.vertices[v].edges.filter((e) => roadFree(state, e)) : [];
   }
-  if (pieceCount(state, seat).road >= PIECE_LIMITS.road) return [];
+  if (pieceCount(state, seat).road >= limits(state).road) return [];
   return Object.entries(state.board.edges)
     .filter(([e, info]) => roadFree(state, e) && info.vertices.some((v) => reaches(state, seat, v, e)))
     .map(([e]) => e);
@@ -95,7 +117,7 @@ export function tradeRatio(state: GameState, seat: number, res: string): number 
   let best = state.rules.bankRatio;
   for (const port of state.board.ports) {
     if (port.kind !== 'any' && port.kind !== res) continue;
-    if (state.board.edges[port.edge].vertices.some((v) => state.buildings[v]?.owner === seat)) best = Math.min(best, port.ratio);
+    if (state.board.edges[port.edge].vertices.some((v) => state.buildings[v]?.owner === seat)) best = Math.min(best, (state.rules.options?.[port.kind === 'any' ? 'base.harborAny' : 'base.harborSpecial'] as number | undefined) ?? port.ratio);
   }
   for (const m of mods(state)) if (m.tradeRatio) best = m.tradeRatio(state, seat, res, best);
   return best;
@@ -170,7 +192,7 @@ export function cardKinds(state: GameState): string[] {
 /** How many of each card kind exist in a game with these rules (bank + all hands). */
 export function cardTotals(rules: HouseRules, players = 4): Record<string, number> {
   const big = isBig(players);
-  const out: Record<string, number> = Object.fromEntries(RESOURCES.map((r) => [r, big ? BANK_PER_RESOURCE_BIG : BANK_PER_RESOURCE]));
+  const out: Record<string, number> = Object.fromEntries(RESOURCES.map((r) => [r, (rules.options?.['base.bank'] as number | undefined) ?? (big ? BANK_PER_RESOURCE_BIG : BANK_PER_RESOURCE)]));
   // 5-6 players: a rule set's own cards grow by half (12 -> 18, 15 -> 23).
   for (const m of activeModules(rules)) for (const [k, n] of Object.entries(m.cards ?? {})) out[k] = big ? Math.ceil(n * 1.5) : n;
   return out;
@@ -230,7 +252,7 @@ export function setupSeat(players: number, step: number): number {
  * every module's `cost` hook (Pip the Planner, Apothecary). Used at decide and apply time.
  */
 export function costOf(state: GameState, seat: number, kind: string, base?: Hand): Hand {
-  let cost: Hand = base ?? (COSTS as Record<string, Hand>)[kind];
+  let cost: Hand = kind in COSTS ? baseCost(state, kind) : base!;
   for (const m of mods(state)) if (m.cost) cost = m.cost(state, seat, kind, cost);
   return cost;
 }
@@ -239,9 +261,10 @@ export function costOf(state: GameState, seat: number, kind: string, base?: Hand
 export function refreshLongestRoad(s: GameState): void {
   const lens = s.players.map((p) => longestRoadLength(s, p.seat));
   const max = Math.max(...lens);
+  const minRoad = baseOpt(s, 'longestRoad');
   const holder = s.longestRoad;
-  if (holder !== null && max >= 5 && lens[holder] >= max) return;
-  const best = lens.flatMap((l, seat) => (l === max && max >= 5 ? [seat] : []));
+  if (holder !== null && max >= minRoad && lens[holder] >= max) return;
+  const best = lens.flatMap((l, seat) => (l === max && max >= minRoad ? [seat] : []));
   s.longestRoad = best.length === 1 ? best[0] : null;
 }
 

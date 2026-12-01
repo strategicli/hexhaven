@@ -2,8 +2,7 @@
 
 import type { GameEvent, GameState, ModPending, Pending } from '../../types.ts';
 import { RESOURCES } from '../../types.ts';
-import { PIECE_LIMITS } from '../../types.ts';
-import { pieceCount } from '../../rules.ts';
+import { pieceCount, limits } from '../../rules.ts';
 import { opt } from '../api.ts';
 import { CARDS } from './progress.ts';
 import { HIDDEN, PROGRESS_LIMIT, RAIDER_ATTACK_AT, TRACKS, activeStrength, citiesOf, ks, metroCorners, refreshLongestRoad, type Track } from './state.ts';
@@ -44,7 +43,7 @@ export function attackEvent(state: GameState): GameEvent {
 
 /** KNT-45: reduce a city (or remove it when no settlement piece is free). Pure. */
 export function loseCity(s: GameState, seat: number, v: string): void {
-  if (pieceCount(s, seat).settlement >= PIECE_LIMITS.settlement) {
+  if (pieceCount(s, seat).settlement >= limits(s).settlement) {
     if (!opt(s, 'knights', 'cityRemoved')) return; // option off: no settlement piece left, so the city is spared
     delete s.buildings[v];
   } else s.buildings[v] = { kind: 'settlement', owner: seat };

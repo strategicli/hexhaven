@@ -911,7 +911,7 @@ test('admin.setHand and admin.setRules validate their input', () => {
   assert.deepEqual([g.state.rules.victoryPoints, g.state.rules.discardLimit, g.state.rules.bankRatio], [3, 2, 6]);
   assert.ok(!('bogus' in g.state.rules));
   run(g, admin, { type: 'admin.setRules', rules: { victoryPoints: 500 } });
-  assert.equal(g.state.rules.victoryPoints, 20);
+  assert.equal(g.state.rules.victoryPoints, 30);
   refused(g, admin, { type: 'admin.setRules', rules: { victoryPoints: 'ten' } as never }, /Bad house rule/);
   refused(g, admin, { type: 'admin.setRules', rules: { friendlyRobber: 1 } as never }, /Bad house rule/);
 });

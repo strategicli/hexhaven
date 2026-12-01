@@ -7,8 +7,8 @@ import type { RulesModule } from '../api.ts';
 import { fail, needFree, ok } from '../api.ts';
 import { hexNeighbors, hexId } from '../../board.ts';
 import { shuffle } from '../../rng.ts';
-import { pieceCount } from '../../rules.ts';
-import { PIECE_LIMITS, RESOURCES } from '../../types.ts';
+import { pieceCount, limits } from '../../rules.ts';
+import { RESOURCES } from '../../types.ts';
 import type { Command, GameState, ModCommand } from '../../types.ts';
 
 export interface OilState {
@@ -39,7 +39,7 @@ function floodable(state: GameState, hex: string): string[] {
   for (const [v, info] of Object.entries(state.board.vertices)) {
     const b = state.buildings[v];
     if (!b || b.kind !== 'city' || !info.hexes.includes(hex) || immune(state, v)) continue;
-    spare[b.owner] ??= PIECE_LIMITS.settlement - pieceCount(state, b.owner).settlement;
+    spare[b.owner] ??= limits(state).settlement - pieceCount(state, b.owner).settlement;
     if (spare[b.owner] <= 0) continue;
     spare[b.owner]--;
     out.push(v);

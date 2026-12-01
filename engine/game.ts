@@ -26,6 +26,8 @@ import {
   legalSettlementSpots,
   longestRoadLength,
   pieceCount,
+  limits,
+  baseOpt,
   advanceSetup,
   costOf,
   refreshLongestRoad,
@@ -43,7 +45,6 @@ import {
   DEV_CARDS,
   DEV_DECK,
   DEV_DECK_BIG,
-  PIECE_LIMITS,
   RESOURCES,
   TERRAIN_RESOURCE,
   type Actor,
@@ -67,6 +68,7 @@ import {
 } from './types.ts';
 import { activeModules, moduleById, MODULE_IDS } from './modules/index.ts';
 import type { RulesModule } from './modules/api.ts';
+import { BASE_OPTIONS } from './modules/baseOptions.ts';
 import { boardFromScenario, SCENARIOS } from './scenarios/index.ts';
 
 export const SEAT_COLORS = ['#d64545', '#3b6fd6', '#e8902e', '#f2f2f2', '#3f9c52', '#8a5a2b'];
@@ -85,6 +87,17 @@ export function emptyDev(): DevHand {
   return Object.fromEntries(DEV_CARDS.map((c) => [c, 0])) as DevHand;
 }
 
+/** The development deck a new game starts with: the standard one for the table size, changed by any advanced "base.dev*" rule. */
+function startDeck(rules: HouseRules, players: number): DevHand {
+  const deck = { ...(isBig(players) ? DEV_DECK_BIG : DEV_DECK) };
+  const key: Record<DevCard, string> = { knight: 'devKnight', vp: 'devVp', roadBuilding: 'devRoadBuilding', yearOfPlenty: 'devYearOfPlenty', monopoly: 'devMonopoly' };
+  for (const c of DEV_CARDS) {
+    const n = rules.options?.[`base.${key[c]}`];
+    if (typeof n === 'number') deck[c] = n;
+  }
+  return deck;
+}
+
 export interface NewGameOptions {
   players: { name: string; color?: string }[];
   rules?: Partial<HouseRules>;
@@ -98,15 +111,17 @@ export function createGameEvent(opts: NewGameOptions): GameEvent {
   const asked = opts.rules ?? {};
   const on = activeModules(asked);
   const rules: HouseRules = { ...DEFAULT_RULES, ...Object.assign({}, ...on.map((m) => m.rules ?? {})), ...asked };
+  // Advanced base rules ("base.*") are kept only when set; rule-set options are all stored with their defaults.
+  const options: Record<string, boolean | number> = {};
+  for (const [k, v] of Object.entries(asked.options ?? {})) if (k.startsWith('base.') && k.slice(5) in BASE_OPTIONS) options[k] = v;
   if (on.length) {
     rules.modules = on.map((m) => m.id as ModuleId);
-    const options: Record<string, boolean | number> = {};
     for (const m of on) for (const [k, o] of Object.entries(m.options ?? {})) options[m.id + '.' + k] = asked.options?.[m.id + '.' + k] ?? o.default;
-    rules.options = options;
   } else {
     delete rules.modules;
-    delete rules.options;
   }
+  if (Object.keys(options).length) rules.options = options;
+  else delete rules.options;
   // Lobby shuffles fix the board through boardSeeds (an explicit seed, used by tests, wins).
   const fixed = opts.seed === undefined ? rules.boardSeeds : undefined;
   const seed = opts.seed ?? fixed?.[0] ?? randomSeed();
@@ -300,7 +315,8 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
       if (setup.vertex) return fail('Place your road next');
       if (!legalSettlementSpots(state, me).includes(cmd.vertex)) return fail("You can't build a settlement there");
       let gains: Hand | undefined;
-      if (setup.step >= n) {
+      const startCards = baseOpt(state, 'setupResources');
+      if (startCards === 2 || (startCards === 1 && setup.step >= n)) {
         gains = {};
         for (const h of state.board.vertices[cmd.vertex].hexes) {
           const res = TERRAIN_RESOURCE[state.board.hexes.find((x) => x.id === h)!.terrain];
@@ -379,7 +395,7 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
         if (bad) return fail(bad);
         if (!canAfford(p.hand, costOf(state, me, 'road'))) return fail("You can't afford a road");
       }
-      if (pieceCount(state, me).road >= PIECE_LIMITS.road) return fail('No roads left');
+      if (pieceCount(state, me).road >= limits(state).road) return fail('No roads left');
       if (!legalRoadSpots(state, me).includes(cmd.edge)) return fail("You can't build a road there");
       return ok({ type: 'roadBuilt', seat: me, edge: cmd.edge, free });
     }
@@ -387,7 +403,7 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
       const bad = needFree();
       if (bad) return fail(bad);
       if (!canAfford(p.hand, costOf(state, me, 'settlement'))) return fail("You can't afford a settlement");
-      if (pieceCount(state, me).settlement >= PIECE_LIMITS.settlement) return fail('No settlements left');
+      if (pieceCount(state, me).settlement >= limits(state).settlement) return fail('No settlements left');
       if (!legalSettlementSpots(state, me).includes(cmd.vertex)) return fail("You can't build a settlement there");
       return ok({ type: 'settlementBuilt', seat: me, vertex: cmd.vertex, free: false });
     }
@@ -395,7 +411,7 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
       const bad = needFree();
       if (bad) return fail(bad);
       if (!canAfford(p.hand, costOf(state, me, 'city'))) return fail("You can't afford a city");
-      if (pieceCount(state, me).city >= PIECE_LIMITS.city) return fail('No cities left');
+      if (pieceCount(state, me).city >= limits(state).city) return fail('No cities left');
       if (!legalCitySpots(state, me).includes(cmd.vertex)) return fail('Cities replace your own settlements');
       return ok({ type: 'cityBuilt', seat: me, vertex: cmd.vertex });
     }
@@ -422,7 +438,7 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
       if (devPlayable(state, me, card) < 1) {
         return fail(p.dev[card] > 0 ? "You can't play a card you bought this turn" : "You don't have that card");
       }
-      if (cmd.type === 'playRoadBuilding' && pieceCount(state, me).road >= PIECE_LIMITS.road) return fail('No roads left');
+      if (cmd.type === 'playRoadBuilding' && pieceCount(state, me).road >= limits(state).road) return fail('No roads left');
       if (cmd.type === 'playYearOfPlenty') {
         const choose = Math.min(2, handTotal(state.bank));
         if (choose === 0) return fail('The bank is empty');
@@ -507,20 +523,38 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
   }
 }
 
-/** Keep only known house rules, with numbers clamped to sane ranges. Null if a value has the wrong type. */
-function sanitizeRules(input: Partial<HouseRules>, state?: GameState): Partial<HouseRules> | null {
+/** A plain-English reason a rule value is refused (out of range, wrong kind), or null if it is fine. */
+export function optionProblem(spec: NonNullable<RulesModule['options']>[string], v: unknown): string | null {
+  if (typeof v !== typeof spec.default) return `"${spec.label}" needs ${typeof spec.default === 'number' ? 'a number' : 'on or off'}.`;
+  if (typeof v === 'number') {
+    if (!Number.isInteger(v)) return `"${spec.label}" must be a whole number.`;
+    if (v < (spec.min ?? -Infinity) || v > (spec.max ?? Infinity)) return `"${spec.label}" must be between ${spec.min} and ${spec.max}.`;
+  }
+  return null;
+}
+
+/** Keep only known house rules. Throws a player-readable message if a value is out of range or the wrong kind. Options are merged with the current ones. */
+function sanitizeRules(input: Partial<HouseRules>, state?: GameState): Partial<HouseRules> {
   const out: Partial<HouseRules> = {};
-  if (input.modules !== undefined || input.scenario !== undefined) return null; // fixed once the game starts
+  if (input.modules !== undefined || input.scenario !== undefined) throw new Error('Rule sets and the board are fixed once the game starts');
   if (input.options !== undefined) {
-    const known = optionSpecs(state ? mods(state) : []);
-    if (typeof input.options !== 'object' || input.options === null) return null;
-    const o: Record<string, boolean | number> = {};
+    if (!state) throw new Error('Bad house rule value');
+    const known = optionSpecs(mods(state));
+    if (typeof input.options !== 'object' || input.options === null) throw new Error('Bad house rule value');
+    const o: Record<string, boolean | number> = { ...state.rules.options };
+    let changed = false;
     for (const [k, v] of Object.entries(input.options)) {
       const spec = known[k];
-      if (!spec || typeof v !== typeof spec.default) return null;
-      o[k] = typeof v === 'number' ? Math.min(spec.max ?? v, Math.max(spec.min ?? v, Math.round(v))) : v;
+      if (!spec) throw new Error('Unknown rule ' + k);
+      const bad = optionProblem(spec, v);
+      if (bad) throw new Error(bad);
+      const was = o[k] ?? (k.startsWith('base.') ? baseOpt(state, k.slice(5)) : spec.default);
+      if (was === v) continue;
+      if (spec.lock) throw new Error(`"${spec.label}" can only be changed before the game starts.`);
+      o[k] = v;
+      changed = true;
     }
-    out.options = o;
+    if (changed) out.options = o;
   }
   const num = (k: 'victoryPoints' | 'discardLimit' | 'bankRatio', lo: number, hi: number) => {
     const v = input[k];
@@ -536,9 +570,10 @@ function sanitizeRules(input: Partial<HouseRules>, state?: GameState): Partial<H
     out[k] = v;
     return true;
   };
-  const ok = num('victoryPoints', 3, 20) && num('discardLimit', 2, 30) && num('bankRatio', 2, 6)
+  const ok = num('victoryPoints', state ? 3 : 2, 30) && num('discardLimit', 2, 30) && num('bankRatio', 2, 6)
     && flag('friendlyRobber') && flag('balancedSixEight') && flag('tradeBetweenNonCurrent') && flag('turnOrderRoll') && flag('orderReroll') && flag('gentleStart') && flag('specialBuild');
-  return ok ? out : null;
+  if (!ok) throw new Error('Bad house rule value');
+  return out;
 }
 
 function decideAdmin(state: GameState, command: AdminCommand): DecideResult {
@@ -556,8 +591,9 @@ function decideAdmin(state: GameState, command: AdminCommand): DecideResult {
       return { ok: true, events: [{ type: 'admin.handSet', seat: command.seat, hand: command.hand }] };
     }
     case 'admin.setRules': {
-      const rules = sanitizeRules(command.rules, state);
-      return rules ? { ok: true, events: [{ type: 'admin.rulesSet', rules }] } : { ok: false, error: 'Bad house rule value' };
+      let rules: Partial<HouseRules>;
+      try { rules = sanitizeRules(command.rules, state); } catch (e) { return { ok: false, error: (e as Error).message }; }
+      return Object.keys(rules).length ? { ok: true, events: [{ type: 'admin.rulesSet', rules }] } : { ok: false, error: 'Nothing to change' };
     }
     case 'admin.setCurrent':
       if (!state.players[command.seat]) return { ok: false, error: 'No such seat' };
@@ -624,7 +660,7 @@ export function apply(state: GameState | null, event: GameEvent): GameState {
       board: structuredClone(event.board),
       players: event.players.map((p) => ({ ...p, hand: Object.fromEntries(Object.keys(totals).map((k) => [k, 0])), dev: emptyDev(), devNew: emptyDev(), played: emptyDev() })),
       bank: totals,
-      devDeck: { ...(isBig(event.players.length) ? DEV_DECK_BIG : DEV_DECK) },
+      devDeck: startDeck(event.rules, event.players.length),
       current: 0,
       turn: 0,
       dice: null,
@@ -791,11 +827,11 @@ function baseApply(s: GameState, event: BaseEvent): void {
       if (event.card === 'knight') {
         s.pending.push({ kind: 'moveRobber', seat: event.seat });
         const la = s.largestArmy;
-        if (p.played.knight >= 3 && la !== event.seat && (la === null || p.played.knight > s.players[la].played.knight)) {
+        if (p.played.knight >= baseOpt(s, 'largestArmy') && la !== event.seat && (la === null || p.played.knight > s.players[la].played.knight)) {
           s.largestArmy = event.seat;
         }
       } else if (event.card === 'roadBuilding') {
-        const left = Math.min(2, PIECE_LIMITS.road - pieceCount(s, event.seat).road);
+        const left = Math.min(2, limits(s).road - pieceCount(s, event.seat).road);
         if (left > 0) s.pending.push({ kind: 'roadBuilding', seat: event.seat, left });
       } else if (event.card === 'yearOfPlenty') {
         for (const r of event.resources ?? []) {
@@ -979,7 +1015,7 @@ function baseLegal(state: GameState, seat: number): Command[] {
   const dev = (c: DevCard) => devPlayable(state, seat, c) > 0 && !state.devPlayedThisTurn;
   const devPlays = () => {
     if (dev('knight')) out.push({ type: 'playKnight' });
-    if (dev('roadBuilding') && pieceCount(state, seat).road < PIECE_LIMITS.road) out.push({ type: 'playRoadBuilding' });
+    if (dev('roadBuilding') && pieceCount(state, seat).road < limits(state).road) out.push({ type: 'playRoadBuilding' });
     if (dev('yearOfPlenty') && handTotal(state.bank) > 0) {
       const avail = RESOURCES.filter((r) => state.bank[r] > 0);
       if (handTotal(state.bank) === 1) for (const a of avail) out.push({ type: 'playYearOfPlenty', resources: [a] });
@@ -1094,7 +1130,16 @@ function baseDescribe(event: BaseEvent, before: GameState | null): string {
     case 'admin.handSet':
       return `Admin set ${name(event.seat)}'s hand to ${handText(event.hand) || 'nothing'}`;
     case 'admin.rulesSet':
-      return `Admin changed house rules: ${Object.entries(event.rules).map(([k, v]) => `${k}=${v}`).join(', ')}`;
+      return `Admin changed house rules: ${Object.entries(event.rules)
+        .flatMap(([k, v]) => {
+          if (k !== 'options') return [`${k}=${v}`];
+          const specs = optionSpecs(before ? mods(before) : []);
+          const was = (before?.rules.options ?? {}) as Record<string, boolean | number>;
+          return Object.entries(v as Record<string, boolean | number>)
+            .filter(([ok, nv]) => was[ok] !== nv)
+            .map(([ok, nv]) => `${specs[ok]?.label ?? ok} = ${typeof nv === 'boolean' ? (nv ? 'on' : 'off') : nv}`);
+        })
+        .join(', ')}`;
     case 'admin.currentSet':
       return `Admin made it ${name(event.seat)}'s turn`;
     case 'admin.pendingCleared':
@@ -1170,6 +1215,7 @@ export function publicEvent(event: GameEvent, state: GameState): GameEvent {
 /** Every option the given modules declare, keyed "id.key". */
 export function optionSpecs(ms: readonly RulesModule[]): Record<string, NonNullable<RulesModule['options']>[string]> {
   const out: Record<string, NonNullable<RulesModule['options']>[string]> = {};
+  for (const [k, o] of Object.entries(BASE_OPTIONS)) out['base.' + k] = o; // advanced base rules are always known
   for (const m of ms) for (const [k, o] of Object.entries(m.options ?? {})) out[`${m.id}.${k}`] = o;
   return out;
 }
@@ -1217,8 +1263,9 @@ export function sanitizeRoomRules(input: unknown): Partial<HouseRules> {
     for (const [k, v] of Object.entries(options)) {
       const spec = known[k];
       if (!spec) continue; // option of a module that is off: drop it quietly
-      if (typeof v !== typeof spec.default) throw new Error(`Bad value for ${spec.label}`);
-      o[k] = typeof v === 'number' ? Math.min(spec.max ?? v, Math.max(spec.min ?? v, Math.round(v))) : v;
+      const bad = optionProblem(spec, v);
+      if (bad) throw new Error(bad);
+      o[k] = v as boolean | number;
     }
     if (Object.keys(o).length) out.options = o;
   }

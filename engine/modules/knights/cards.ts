@@ -4,8 +4,8 @@
 // prompt that a board tap answers (merchant, inspector, inventor, engineer, free knights).
 
 import type { Command, DecideResult, GameEvent, GameState, Hand, ModPending } from '../../types.ts';
-import { PIECE_LIMITS, RESOURCES, TERRAIN_RESOURCE } from '../../types.ts';
-import { canAfford, legalCitySpots, legalRoadSpots, pieceCount, victoryPoints } from '../../rules.ts';
+import { RESOURCES, TERRAIN_RESOURCE } from '../../types.ts';
+import { canAfford, legalCitySpots, legalRoadSpots, pieceCount, limits, victoryPoints } from '../../rules.ts';
 import type { Rng } from '../../rng.ts';
 import { fail, needFree, ok } from '../api.ts';
 import { CARDS } from './progress.ts';
@@ -69,7 +69,7 @@ export function cardOptions(state: GameState, seat: number, card: string): Recor
     case 'silverTongue': return richer.map((target) => ({ target }));
     case 'harvestOrder': return pairs(RESOURCES, state.bank).map((resources) => ({ resources }));
     case 'commodityOrder': return pairs(COMMODITIES, state.bank).map((resources) => ({ resources }));
-    case 'roadCrew': return one(pieceCount(state, seat).road < PIECE_LIMITS.road && legalRoadSpots(state, seat).length > 0);
+    case 'roadCrew': return one(pieceCount(state, seat).road < limits(state).road && legalRoadSpots(state, seat).length > 0);
     case 'recruitPair': return one(knightCount(state, seat, 1) < KNIGHTS_PER_LEVEL && knightSpots(state, seat).length > 0);
     case 'drillGround': return one(promotable(state, seat).length > 0);
     case 'muster': return one(Object.values(k.knights).some((x) => x.owner === seat && !x.active));
@@ -84,7 +84,7 @@ export function cardOptions(state: GameState, seat: number, card: string): Recor
       return out;
     }
     case 'inventor': return one(inventorHexes(state).length >= 2);
-    case 'apothecary': return one(pieceCount(state, seat).city < PIECE_LIMITS.city && legalCitySpots(state, seat).length > 0);
+    case 'apothecary': return one(pieceCount(state, seat).city < limits(state).city && legalCitySpots(state, seat).length > 0);
     case 'crane': return one(citiesOf(state, seat).length > 0 && TRACKS.some((t) => k.levels[seat][t] < 5));
     case 'engineer': return one(wallSpots(state, seat).length > 0);
   }
@@ -155,7 +155,7 @@ export function playDecide(state: GameState, seat: number, c: Record<string, any
       ev.amount = Math.min(2 * tilesNear(state, seat, 'mountains'), state.bank.ore);
       break;
     case 'roadCrew':
-      ev.left = Math.min(2, PIECE_LIMITS.road - pieceCount(state, seat).road);
+      ev.left = Math.min(2, limits(state).road - pieceCount(state, seat).road);
       break;
   }
   return ok(ev as GameEvent);

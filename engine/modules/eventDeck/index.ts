@@ -8,9 +8,9 @@
 // The two number dice become the card's [white, red]. Keeps & Raiders (if it wants the red die)
 // can read dice.extra.eventDeck.r.
 
-import { handTotal, pieceCount, victoryPoints } from '../../rules.ts';
+import { handTotal, pieceCount, limits, victoryPoints } from '../../rules.ts';
 import { shuffle } from '../../rng.ts';
-import { PIECE_LIMITS, RESOURCES, type Command, type GameEvent, type GameState } from '../../types.ts';
+import { RESOURCES, type Command, type GameEvent, type GameState } from '../../types.ts';
 import { fail, myPending, ok, type RulesModule } from '../api.ts';
 import { bankResources, pickApply, pickDecide, pickLegal } from '../consolation/pick.ts';
 
@@ -77,7 +77,7 @@ function drawn(s: GameState, event: string): void {
       break;
     case 'market': d.market = true; break;
     case 'road':
-      if (pieceCount(s, s.current).road < PIECE_LIMITS.road) s.pending.push({ kind: 'roadBuilding', seat: s.current, left: 1 });
+      if (pieceCount(s, s.current).road < limits(s).road) s.pending.push({ kind: 'roadBuilding', seat: s.current, left: 1 });
       break;
     case 'winter':
       for (const seat of fromCurrent(s)) if (handTotal(s.players[seat].hand) > 5) push('discard', seat);

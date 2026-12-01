@@ -7,8 +7,8 @@ import type { RulesModule } from '../api.ts';
 import { fail, isOn, needFree, ok, opt } from '../api.ts';
 import { buildGraph, hexCenter, hexCornerKeys, hexId, hexNeighbors } from '../../board.ts';
 import { shuffle, type Rng } from '../../rng.ts';
-import { handTotal, legalRoadSpots, pieceCount, victoryPoints } from '../../rules.ts';
-import { DEV_CARDS, PIECE_LIMITS, RESOURCES } from '../../types.ts';
+import { handTotal, legalRoadSpots, pieceCount, limits, victoryPoints } from '../../rules.ts';
+import { DEV_CARDS, RESOURCES } from '../../types.ts';
 import type { Board, Command, GameEvent, GameState, Hex, ModCommand, Pending, Resource } from '../../types.ts';
 
 export type Token = 1 | 2 | 3 | 'boot';
@@ -378,7 +378,7 @@ function problem(state: GameState, seat: number, cmd: Command): string | null {
     case 'bank':
       return !(RESOURCES as readonly unknown[]).includes(c.resource) || state.bank[c.resource as string] < 1 ? 'The bank has none of that' : null;
     case 'road':
-      return pieceCount(state, seat).road >= PIECE_LIMITS.road || legalRoadSpots(state, seat).length === 0 ? 'There is nowhere to build a road' : null;
+      return pieceCount(state, seat).road >= limits(state).road || legalRoadSpots(state, seat).length === 0 ? 'There is nowhere to build a road' : null;
     case 'devcard':
       if (isOn(state, 'knights')) return Object.values(state.ext.knights.decks as Record<string, unknown[]>).some((d) => d.length) ? null : 'The progress decks are empty';
       return DEV_CARDS.every((d) => state.devDeck[d] === 0) ? 'The development deck is empty' : null;

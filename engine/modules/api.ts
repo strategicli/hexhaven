@@ -22,6 +22,14 @@ export interface ModuleOption {
   default: boolean | number;
   min?: number;
   max?: number;
+  /** Advanced rules: the default for 5-6 player games, when different. */
+  bigDefault?: number;
+  /** Advanced rules: can only change before the game starts (it reshapes the bank, deck or board). */
+  lock?: boolean;
+  /** Advanced rules: sub-heading in the panel. */
+  group?: string;
+  /** Shown in the collapsed "Advanced rules" panel instead of the main lobby list. */
+  adv?: boolean;
 }
 
 export interface RulesModule {
@@ -128,9 +136,13 @@ export function isOn(state: { rules: HouseRules }, id: ModuleId): boolean {
 }
 
 /** Read a module option ("id.key") with its default already applied at game creation. */
-export function opt<T extends boolean | number>(state: { rules: HouseRules }, id: ModuleId, key: string): T {
-  return state.rules.options?.[`${id}.${key}`] as T;
+export function opt<T extends boolean | number>(state: { rules: HouseRules }, id: ModuleId | 'base', key: string): T {
+  const k = `${id}.${key}`;
+  return (state.rules.options?.[k] ?? OPTION_DEFAULTS[k]) as T;
 }
+
+/** Every declared option's default, filled by the registry (engine/modules/index.ts). Old saved games lack newer options: opt() falls back to these so they replay exactly. */
+export const OPTION_DEFAULTS: Record<string, boolean | number> = {};
 
 /** The standard "it's my turn, I've rolled, nothing is pending" check. Returns an error or null. */
 export function needFree(state: GameState, seat: number): string | null {

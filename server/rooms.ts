@@ -94,7 +94,7 @@ const token = () => randomBytes(18).toString('base64url');
 const isMeta = (row: EventRow) => row.json.startsWith('{"type":"meta.');
 const isCreate = (row: EventRow) => row.json.startsWith('{"type":"gameCreated"');
 /** Rule sets (expansions, add-ons, catch-up rules) are humans-only: computer players only know the base game. */
-const humansOnly = (rules: Partial<HouseRules>) => (rules.modules?.length ?? 0) > 0;
+const humansOnly = (rules: Partial<HouseRules>) => (rules.modules?.length ?? 0) > 0 || Object.keys(rules.options ?? {}).length > 0; // advanced rules too: computers only know the standard numbers
 const HUMANS_ONLY = 'Computer players only know the base game. Turn off the extra rule sets, or remove the computer players first.';
 function roomRules(input: unknown): Partial<HouseRules> {
   try {

@@ -5,9 +5,9 @@
 // With Open Seas on, Barnaby's free piece may be a ship, Marlow may move a ship (SEA-21 rules),
 // and Juno also guards against the pirate.
 
-import { handTotal, legalRoadSpots, pieceCount, refreshLongestRoad, robberVictims, victoryPoints } from '../../rules.ts';
+import { handTotal, legalRoadSpots, pieceCount, limits, refreshLongestRoad, robberVictims, victoryPoints } from '../../rules.ts';
 import { shuffle } from '../../rng.ts';
-import { PIECE_LIMITS, RESOURCES, type Command, type GameEvent, type GameState, type Hand, type Pending } from '../../types.ts';
+import { RESOURCES, type Command, type GameEvent, type GameState, type Hand, type Pending } from '../../types.ts';
 import { fail, isOn, myPending, needFree, ok, opt, type RulesModule } from '../api.ts';
 import { MAX_SHIPS, movable, moveTargets, shipCount, shipSpots } from '../sea/ships.ts';
 import { pirateVictims } from '../sea/index.ts';
@@ -58,7 +58,7 @@ function junoHexes(state: GameState, g: Guard): string[] {
   return state.board.hexes.filter((x) => x.id !== state.board.robber && x.terrain !== 'sea' && x.terrain !== 'fog').map((x) => x.id);
 }
 
-const roadOk = (state: GameState, seat: number) => pieceCount(state, seat).road < PIECE_LIMITS.road && legalRoadSpots(state, seat).length > 0;
+const roadOk = (state: GameState, seat: number) => pieceCount(state, seat).road < limits(state).road && legalRoadSpots(state, seat).length > 0;
 const shipOk = (state: GameState, seat: number) => isOn(state, 'sea') && shipCount(state, seat) < MAX_SHIPS && shipSpots(state, seat).length > 0;
 
 const PIP_KINDS = new Set(['road', 'settlement', 'city', 'sea.ship', 'knights.knight', 'knights.promote']);

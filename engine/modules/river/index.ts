@@ -8,8 +8,8 @@ import type { RulesModule } from '../api.ts';
 import { fail, myPending, needFree, ok, opt } from '../api.ts';
 import { addCoins, coins } from '../coins.ts';
 import { hexNeighbors, hexId } from '../../board.ts';
-import { legalRoadSpots, canAfford, pieceCount } from '../../rules.ts';
-import { PIECE_LIMITS, RESOURCES, type Board, type Command, type GameEvent, type GameState, type Hand } from '../../types.ts';
+import { legalRoadSpots, canAfford, pieceCount, limits } from '../../rules.ts';
+import { RESOURCES, type Board, type Command, type GameEvent, type GameState, type Hand } from '../../types.ts';
 import { shuffle, type Rng } from '../../rng.ts';
 
 export const BRIDGE_COST: Hand = { brick: 2, lumber: 1 };
@@ -137,7 +137,7 @@ export const river: RulesModule = {
       if (bad) return fail(bad);
       if (!riverEdges(state).includes(cmd.edge as string)) return fail('Bridges go on river sides');
       if (!canAfford(p.hand, BRIDGE_COST)) return fail("You can't afford a bridge (2 brick + 1 lumber)");
-      if (pieceCount(state, seat).road >= PIECE_LIMITS.road) return fail('No roads left');
+      if (pieceCount(state, seat).road >= limits(state).road) return fail('No roads left');
       if (!legalRoadSpots(state, seat).includes(cmd.edge as string)) return fail("You can't build a bridge there");
       return ok({ type: 'river.bridgeCost', seat }, { type: 'roadBuilt', seat, edge: cmd.edge as string, free: true });
     }
@@ -194,7 +194,7 @@ export const river: RulesModule = {
   legal(state, seat) {
     if (needFree(state, seat)) return [];
     const out: Command[] = [];
-    if (canAfford(state.players[seat].hand, BRIDGE_COST) && pieceCount(state, seat).road < PIECE_LIMITS.road) {
+    if (canAfford(state.players[seat].hand, BRIDGE_COST) && pieceCount(state, seat).road < limits(state).road) {
       const spots = new Set(legalRoadSpots(state, seat));
       for (const edge of riverEdges(state)) if (spots.has(edge)) out.push({ type: 'river.buildBridge', edge });
     }
