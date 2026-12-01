@@ -12,9 +12,9 @@ or screen), **Rule set**, **Stand-in now**, **Status** (needed / in progress / d
 
 | What | Shows | Where | Rule set | Stand-in now | Status |
 |---|---|---|---|---|---|
-| Sea tile | Open water, a bit deeper than the frame water so tiles read as tiles | Board | Open Seas, Fisherfolk | none yet | needed |
-| Gold tile | Rocky hill with gold veins or a small gold field; must differ from mountains and fields by color | Board | Open Seas | none yet | needed |
-| Fog tile (face down) | Mist or cloud over water, clearly "unknown" | Board | Open Seas | none yet | needed |
+| Sea tile | Open water, a bit deeper than the frame water so tiles read as tiles | Board | Open Seas, Fisherfolk | drawn wave pattern in sea.tsx | needed |
+| Gold tile | Rocky hill with gold veins or a small gold field; must differ from mountains and fields by color | Board | Open Seas | drawn rock-and-vein pattern in sea.tsx | needed |
+| Fog tile (face down) | Mist or cloud over water, clearly "unknown" | Board | Open Seas | drawn mist pattern with a ? in sea.tsx | needed |
 | Lake tile | Calm round lake with reeds, replaces the desert | Board | Fisherfolk | none yet | needed |
 | Fishing ground overlay | Small boats or a fish shoal on sea, with room for a number token | Board | Fisherfolk | none yet | needed |
 | River overlay | A winding river drawn along tile sides | Board | Gold River | none yet | needed |
@@ -24,8 +24,8 @@ or screen), **Rule set**, **Stand-in now**, **Status** (needed / in progress / d
 
 | What | Shows | Where | Rule set | Stand-in now | Status |
 |---|---|---|---|---|---|
-| Ship | Small sailing boat seen from above, distinct from a road | Board sides | Open Seas | none yet | needed |
-| Pirate ship | Dark ship with a flag, neutral color | Board, sea tile | Open Seas | none yet | needed |
+| Ship | Small sailing boat seen from above, distinct from a road | Board sides | Open Seas | drawn boat shape in sea.tsx | needed |
+| Pirate ship | Dark ship with a flag, neutral color | Board, sea tile | Open Seas | dark drawn boat in sea.tsx | needed |
 | Knight, 3 levels | Shield or helmet with 1, 2, 3 marks; active vs resting look (e.g. upright vs lying) | Board corners | Keeps & Raiders | none yet | needed |
 | City wall | Ring of stone around a city | Board | Keeps & Raiders | none yet | needed |
 | Metropolis (3 kinds) | Tall tower in the track color (yellow trade, blue politics, green science) | Board | Keeps & Raiders | none yet | needed |
@@ -34,7 +34,7 @@ or screen), **Rule set**, **Stand-in now**, **Status** (needed / in progress / d
 | Bridge | Small wooden bridge on a river side | Board | Gold River | none yet | needed |
 | Camel | Camel seen from the side, neutral color | Board sides | Desert Caravans | none yet | needed |
 | Oil well | Small derrick or spring marker on a tile corner of a land tile | Board | Oil Wells | none yet | needed |
-| Island bonus token | Little flag or star marking a claimed island | Board / player row | Open Seas | none yet | needed |
+| Island bonus token | Little flag or star marking a claimed island | Board / player row | Open Seas | drawn pennant flag in sea.tsx | needed |
 
 ## Cards and tokens (portrait about 2:3, same family as the resource cards)
 
@@ -59,7 +59,7 @@ or screen), **Rule set**, **Stand-in now**, **Status** (needed / in progress / d
 
 | What | Shows | Where | Rule set | Stand-in now | Status |
 |---|---|---|---|---|---|
-| Ship icon | Sailboat | Build tab | Open Seas | none yet | needed |
+| Ship icon | Sailboat | Build tab | Open Seas | `path` (also used for the Ship badge) | needed |
 | Knight icon | Shield | Build tab | Keeps & Raiders | `sword` | needed |
 | Wall icon | Castle wall | Build tab | Keeps & Raiders | none yet | needed |
 | Improvement icon | Up-arrow on a building | Build tab | Keeps & Raiders | none yet | needed |
