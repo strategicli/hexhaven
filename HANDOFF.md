@@ -1,5 +1,41 @@
 # Hexhaven v2 upgrade: handoff
 
+## Official rules (branch `v3/official`, built on `v3/custom-rules`)
+
+Brandon's call: the official rule is the default for 10 rules (plus raider city loss) and our earlier rule is an admin option for each. Rule text and ids: `docs/EXPANSIONS.md` (search "Official (default)"). Tests: `engine/official.test.ts` (an official-default test and an option test per item, plus the rules-version tests RV-1, RV-2). Sim: `node scripts/sim.ts --games 150 --mix` and `--mix --wacky` (the sim now also flips `pairedPlayers`, `sbpClassic`, `classicHarbors56` at 5-6 players; module options are flipped a third of the time as before).
+
+**Old saved games.** New rooms are stamped `rules.rv = 1` in `createGameEvent`. A game with no `rv` reads every option added by this update at its OLD value: each such option has `legacy: <old value>` in its spec (`engine/modules/api.ts`: `optionDefault`, `LEGACY_DEFAULTS`, filled in `engine/modules/index.ts`). Options set explicitly in a game always win. New base switches (`pairedPlayers`, `classicHarbors56`, `sbpClassic`) are absent in old games, and an absent `sbpClassic` plus no `rv` means the old limited Special Building Phase. Boards, decks and bank sizes were already stored or derived at creation, so they cannot change for saved games (the oil supply at 5-6 players checks `rv`, see `cardTotals`). Existing module tests keep the old behavior by creating games with `options: { ...LEGACY_DEFAULTS }`.
+
+| # | Item | Status | Official default / our option |
+|---|---|---|---|
+| 1 | KNT-37 displaced knight | done | owner picks any free corner joined by its roads / `knights.autoRetreat` (adjacent corner, automatic) |
+| 2 | Knights and ships | done (see below) | knights move along ships to sea corners, chase the pirate / `knights.seaKnights` off |
+| 3 | Commodities and harbors | done | 3:1 harbor takes commodities / `knights.harborCommodities` off |
+| 4 | 5-6 harbors | done | 5 any-card + 6 single (wool twice) / `classicHarbors56` |
+| 5 | 5-6 Keeps & Raiders cards | done | same 54 cards / `knights.bigDeck` |
+| 6 | Special Building Phase | done | knight wake/promote and city improvements allowed, win in slot / `sbpClassic`; plus Paired Players (`pairedPlayers`) |
+| 7 | Gold River | done (see below) | bridge 3 coins, poorest -2 at once, coins tradeable and buyable / `river.bridgeCoins`, `river.poorestPenalty`, `river.penaltyLater`, `river.coinTrading` |
+| 8 | Caravans | done | open bids in turn, every bidder pays, top bidder lays the camel / `caravan.openVote` off |
+| 9 | Fisherfolk | done | 7-token cap, whole-token payment, short supply pays nobody, setup fish / `fish.officialFish` off |
+| 10 | Oil Wells | **partial** | 3/4 wells, 15/21 oil, hold cap 4/6, same-kind refine, flood at 5, sequestering and Champion / `oil.officialOil` off |
+| - | Raider city loss | done | city becomes a settlement even with none left; the settlement must be upgraded first / `knights.cityRemoved` |
+
+Known gaps (small, listed so nothing is a surprise):
+- **Oil Springs is only partly official.** Not built: the oil metropolis upgrade (1 brick, grain, ore and 2 oil, 3 points), the dice-rolled coastal flood and the disaster track that ends the game, the 12-point win, oil springs on the desert, and the hold cap on stealing and monopoly. Sequestered oil returns to the bank (the real game removes it) so card totals stay conserved.
+- **Knights and ships:** a ship may not leave if that would cut off a knight; moving it elsewhere is not re-checked. A knight beside the pirate may chase it but the mover may then move the robber instead (no forced choice).
+- **Gold River:** a city upgrade on a river corner still pays a coin (the official rule pays none); the 3-bridge limit is not enforced.
+- **Caravans:** the official negotiation between bidders is replaced by "highest total wins the trail, top bidder on it lays the camel".
+- **Paired Players with computer players:** the slot is an ordinary `turnEnded` with `sbp.paired`; it allows bank trades and development cards, unlike the Special Building Phase.
+
+### Official rules → bots
+Another builder owns `engine/bots.ts` and `engine/modules/*/bot.ts`. Shape changes they may need:
+- **Paired Players** (`rules.pairedPlayers`, 5-6 players, base game only for computers): after `endTurn`, `state.sbp = { then, left: [], paired: true }` and `state.current` is the player three seats on. In that slot `legalCommands` includes `bankTrade`, `playKnight` / other card plays and all builds, but never `roll` or `offerTrade`/`respondTrade`/`confirmTrade`; `endTurn` passes. Do not treat every `state.sbp` as "build or buy only". Computers must not offer trades in it.
+- **Special Building Phase** (official): `knights.improve`, `knights.promote`, `knights.activate` are legal in a slot (humans-only rule sets, so no bot impact today).
+- **5-6 harbors** are 5 any-card plus 6 single-card (wool twice): read `state.board.ports`, never assume 6 and 5 (`tradeRatio` already does).
+- **Trades with gold** (`river.coinTrading`): `offerTrade` hands may carry a `gold` key. Humans-only today; a bot that handles offers in a Gold River game must not index `hand.gold`.
+- **New commands and prompts** (rule sets are humans-only today): `river.buyCoin { give }`; caravan `caravan.vote` is accepted only from the first seat in `state.pending` (open, in-turn bids); `knights.retreat` prompts can offer non-adjacent corners; `oil.lock` now sequesters 1 oil (no argument change) and `oil.refine` needs two equal cards.
+- `rules.rv` is a new field on `state.rules` (a number, absent in old games); `rules.sbpClassic`, `rules.pairedPlayers`, `rules.classicHarbors56` are optional booleans.
+
 ## Advanced rules (branch `v3/custom-rules`)
 
 Done: base numbers (bank, deck per card, costs, piece limits, award minimums, setup cards, harbor ratios, VP, discard, bank ratio, friendly robber, off-turn trades) as `base.*` options (`engine/modules/baseOptions.ts`); every rule set's numbers as options marked `adv: true` (stored only when changed; `opt()` falls back to defaults so old games replay). Panel: `web/src/AdvancedRules.tsx` (lobby and Admin tab). Numbers marked `lock` change only before the game starts. Any advanced number makes the room humans-only (computers use the standard constants). `node scripts/sim.ts --games 150 --mix --wacky` exercises it.
