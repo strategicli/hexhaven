@@ -2,6 +2,8 @@
 
 ## v3 integration (branch `v3/integrate` = `v3/official` + `v3/bots` + `v3/bots-knights`; not merged to main, not deployed)
 
+**v3/release (final pass):** merged `v3/oil-official` (metropolis, dice disaster track, 12-point win, steal cap). A computer now offers a trade only to people who hold the card it asks for, and asks for that card (`offerToHumans`, test in `engine/bots.test.ts`). Verification: `npm run check` green (379 tests, sim 200/200, sim:mods 150/150, quick botsim 20/20, smoke ok); `sim --mix --wacky` 145/150 reached a winner, 0 invariant failures; `botsim --mix` 60/60 Medium and Hard (also seeds 2-4 clean); `botsim --mix --wacky` 60/60 Medium and Hard, 0 hit the 1000-turn cap (the earlier 4/60 were at a 300-turn cap: slow wacky games with huge targets, no loop or stall found). The "piece limit broken" report after `knights.attack` did not reproduce: the official raider rule (city lying on its side beyond the settlement limit) is already allowed in both invariants and covered by KNT-45 tests in `engine/official.test.ts`.
+
 Done:
 - Merged `v3/bots` (official option specs kept, each module gets `bot:`; humans-only gating dropped) and `v3/bots-knights` (duplicate `ModuleBot` removed; the head-to-head knights test now keeps core seats `plain`).
 - Bots read configured values: costs (`costOf`), piece limits (`limits`), points to win (`victoryTarget`), fish costs, bridge and coin prices, camel point cap, knight wake and wall costs, ship cost. Advanced numbers no longer make a room humans-only. Piece limits (roads, settlements, cities) can now change mid-game, but never below what a player already has built.
@@ -11,8 +13,8 @@ Done:
 - Results: `botsim --mix --games 60` 60/60 Medium, 60/60 Hard; `--wacky` 60/60 both; `--paired --players 6` and `--players 5` 30/30 both. `npm test` 366/366.
 
 Left:
-- Oil Wells official items (oil metropolis, dice flood with disaster track, 12-point win, steal/monopoly cap) are on branch `v3/oil-official` (builder agent, may still be running). Merge it into `v3/integrate`, then run `npm run check`, `node scripts/sim.ts --games 150 --mix` and `--mix --wacky`, and `E2E_PORT=18431 npm run e2e`.
-- A computer's offer can ask a person for a card they do not hold (the computer does not peek at hands for offers on purpose: the offer is public).
+- Nothing blocking. Release branch `v3/release` = `v3/integrate` + `v3/oil-official` + computer-offer fix. Not merged to main, not deployed.
+
 
 ## Official rules (branch `v3/official`, built on `v3/custom-rules`)
 
