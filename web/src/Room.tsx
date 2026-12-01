@@ -393,9 +393,9 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
       </ul>
       {isAdmin && !full && (
         <div class="add-bot row" data-testid="add-bot">
-          <span class="small" aria-label="Add a computer player"><Icon name="robot" size={16} /> Add</span>
+          <span class="small" aria-hidden="true"><Icon name="robot" size={16} /> Add</span>
           {(['easy', 'medium', 'hard'] as const).map((l) => (
-            <button key={l} class="chip" data-testid={`add-bot-${l}`} onClick={() => change(runBot, () => api.addBot(code, l))}><Icon name="plus" size={14} /> {l[0].toUpperCase() + l.slice(1)}</button>
+            <button key={l} class="chip" aria-label={`Add ${l} computer player`} data-testid={`add-bot-${l}`} onClick={() => change(runBot, () => api.addBot(code, l))}><Icon name="plus" size={14} /> {l[0].toUpperCase() + l.slice(1)}</button>
           ))}
           <Err text={botErr} />
         </div>
