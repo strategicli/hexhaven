@@ -1,5 +1,19 @@
 # Hexhaven v2 upgrade: handoff
 
+## v3 integration (branch `v3/integrate` = `v3/official` + `v3/bots` + `v3/bots-knights`; not merged to main, not deployed)
+
+Done:
+- Merged `v3/bots` (official option specs kept, each module gets `bot:`; humans-only gating dropped) and `v3/bots-knights` (duplicate `ModuleBot` removed; the head-to-head knights test now keeps core seats `plain`).
+- Bots read configured values: costs (`costOf`), piece limits (`limits`), points to win (`victoryTarget`), fish costs, bridge and coin prices, camel point cap, knight wake and wall costs, ship cost. Advanced numbers no longer make a room humans-only. Piece limits (roads, settlements, cities) can now change mid-game, but never below what a player already has built.
+- Official shapes: gold in trade offers (`canPay`, coin value), `river.buyCoin` (poorest or about-to-be-richest buys a coin with spare cards; coin buys never sink a bot to poorest), open caravan bids (bid only the cards that put the trail in front), knight retreat picks a productive corner that blocks a rival road or guards a home, commodities trade at the seat's harbor ratio (and for the one missing card), Paired Players and official Special Building Phase work through the normal plan (decide refuses rolls and player trades).
+- Helpers bot uses Marlow (`bestMarlow`: a road move that opens a spot, shortens the road plan or wins Longest Road).
+- `scripts/botsim.ts --wacky` (turn cap 1000) and `--paired`. Tests: `engine/bots-official.test.ts`. Pictures: `e2e/integrate-shots.spec.ts` -> `C:\dev\_scratch\hexhaven-v3-shots`.
+- Results: `botsim --mix --games 60` 60/60 Medium, 60/60 Hard; `--wacky` 60/60 both; `--paired --players 6` and `--players 5` 30/30 both. `npm test` 366/366.
+
+Left:
+- Oil Wells official items (oil metropolis, dice flood with disaster track, 12-point win, steal/monopoly cap) are on branch `v3/oil-official` (builder agent, may still be running). Merge it into `v3/integrate`, then run `npm run check`, `node scripts/sim.ts --games 150 --mix` and `--mix --wacky`, and `E2E_PORT=18431 npm run e2e`.
+- A computer's offer can ask a person for a card they do not hold (the computer does not peek at hands for offers on purpose: the offer is public).
+
 ## Official rules (branch `v3/official`, built on `v3/custom-rules`)
 
 Brandon's call: the official rule is the default for 10 rules (plus raider city loss) and our earlier rule is an admin option for each. Rule text and ids: `docs/EXPANSIONS.md` (search "Official (default)"). Tests: `engine/official.test.ts` (an official-default test and an option test per item, plus the rules-version tests RV-1, RV-2). Sim: `node scripts/sim.ts --games 150 --mix` and `--mix --wacky` (the sim now also flips `pairedPlayers`, `sbpClassic`, `classicHarbors56` at 5-6 players; module options are flipped a third of the time as before).
