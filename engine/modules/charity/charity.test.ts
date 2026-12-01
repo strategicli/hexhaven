@@ -56,8 +56,9 @@ test('UND-3 without Gold River the pick gives a resource and may be declined', (
 test('UND-3 with Gold River on the last-place player gets a coin instead', () => {
   const s0 = uneven(['river', 'charity']);
   const s = run(forceTotal({ ...s0, current: 0 }, 7), 0, { type: 'roll' });
-  assert.equal(coins(s, 2), 1);
-  assert.equal(coins(s, 0), 0);
+  // Setup homes on the river may already have earned coins: compare against the start.
+  assert.equal(coins(s, 2), coins(s0, 2) + 1);
+  assert.equal(coins(s, 0), coins(s0, 0));
   assert.deepEqual(picks(s), []);
 });
 
