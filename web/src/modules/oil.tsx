@@ -2,7 +2,7 @@
 
 import { useState } from 'preact/hooks';
 import { RESOURCES, type GameState, type ModCommand } from '../../../engine/index.ts';
-import { disasterAt, maxReserve, type OilState } from '../../../engine/modules/oil/index.ts';
+import { disasterAt, maxReserve, officialOil, oilCap, type OilState } from '../../../engine/modules/oil/index.ts';
 import { Err, ICON, LABEL, useRun } from '../util.tsx';
 import type { BoardLayerProps, ViewProps, WebModule } from './api.ts';
 
@@ -52,7 +52,7 @@ function Panel({ state, me, legal, send }: ViewProps) {
   return (
     <div class="box" data-testid="oil-panel">
       <p><b>🛢️ Oil: {state.players[me].hand.oil}</b> <span class="small"><Pollution state={state} /></span></p>
-      <p class="small">Refine 1 oil into any 2 resources (twice a turn; each one adds pollution). Pick two:</p>
+      <p class="small">{officialOil(state) ? `Refine 1 oil into 2 of the same card (each one adds pollution; you hold at most ${oilCap(state)} oil). Pick the card twice:` : 'Refine 1 oil into any 2 resources (twice a turn; each one adds pollution). Pick two:'}</p>
       <div class="chips">
         {RESOURCES.map((r) => (
           <button key={r} class="chip" disabled={pick.length >= 2} onClick={() => setPick([...pick, r])}>{ICON[r]} {LABEL[r]}</button>
@@ -63,9 +63,9 @@ function Panel({ state, me, legal, send }: ViewProps) {
         <button class="chip good" data-testid="oil-refine" disabled={!refine} onClick={() => run(async () => { await send(refine!); setPick([]); })}>Refine</button>
         <button class="chip" disabled={!pick.length} onClick={() => setPick([])}>Clear</button>
       </div>
-      <p class="small">Lock away 2 oil for 1 permanent point ({x.reserve[me]} of {maxReserve(state)} used).</p>
+      <p class="small">{officialOil(state) ? `Sequester 1 oil a turn, if you used none: 3 sequestered make a point (${x.reserve[me]} so far). The most sequestered oil holds the Champion point.` : `Lock away 2 oil for 1 permanent point (${x.reserve[me]} of ${maxReserve(state)} used).`}</p>
       <div class="chips">
-        <button class="chip good" data-testid="oil-lock" disabled={!lock} onClick={() => run(() => send(lock!))}>Lock away</button>
+        <button class="chip good" data-testid="oil-lock" disabled={!lock} onClick={() => run(() => send(lock!))}>{officialOil(state) ? 'Sequester' : 'Lock away'}</button>
       </div>
       <Err text={err} />
     </div>

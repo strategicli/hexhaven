@@ -10,7 +10,7 @@ import {
 } from './types.ts';
 import { activeModules, moduleById } from './modules/index.ts';
 import { baseDefault } from './modules/baseOptions.ts';
-import { isOn, opt } from './modules/api.ts';
+import { isOn, opt, optionValue } from './modules/api.ts';
 import { coins } from './modules/coins.ts';
 
 const mods = (state: GameState) => activeModules(state.rules);
@@ -218,7 +218,9 @@ export function cardTotals(rules: HouseRules, players = 4): Record<string, numbe
   // 5-6 players: a rule set's own cards grow by half (12 -> 18, 15 -> 23).
   for (const m of activeModules(rules)) for (const [k, n] of Object.entries(m.cards ?? {})) {
     const set = rules.options?.[`${m.id}.bank.${k}`];
-    out[k] = typeof set === "number" ? set : big ? Math.ceil(n * 1.5) : n;
+    // Oil Springs (official, new games only): 21 oil with 5-6 players, not half as many again.
+    const official = big && m.id === 'oil' && !!rules.rv && optionValue(rules, 'oil.officialOil') === true;
+    out[k] = typeof set === "number" ? set : official ? 21 : big ? Math.ceil(n * 1.5) : n;
   }
   return out;
 }

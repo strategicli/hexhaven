@@ -72,7 +72,7 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
       <div class="box" data-testid="room-rules">
         <h3><Icon name="cards" /> Game rules</h3>
         <p class="small">{names.length ? names.join(', ') : 'Base game'}{rules.scenario ? ` on ${SCENARIOS[rules.scenario]?.name ?? rules.scenario}` : ''}</p>
-        {big && <p class="small muted">{rules.specialBuild === false ? 'No Special Building Phase.' : 'Special Building Phase: after each turn the others may build or buy.'}</p>}
+        {big && <p class="small muted">{rules.pairedPlayers ? 'Paired players: after each turn the player three seats on also builds and plays a card.' : rules.specialBuild === false ? 'No Special Building Phase.' : 'Special Building Phase: after each turn the others may build or buy.'}</p>}
         {changedCount(rules, seated) > 0 && <p class="small" data-testid="adv-summary">Advanced rules changed: {changedCount(rules, seated)}</p>}
         <p class="small muted">{rules.turnOrderRoll === false ? 'Players take turns in seat order.' : 'Everyone rolls the dice to decide who goes first.'}</p>
       </div>
@@ -95,8 +95,26 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
         )}
         {big && (
           <label class="check">
-            <input type="checkbox" data-testid="rule-specialBuild" checked={rules.specialBuild !== false} onChange={() => save({ ...rules, specialBuild: rules.specialBuild === false })} />
-            <span><b>Special Building Phase</b> <span class="muted small">After each turn, everyone else in order may build or buy (no trading, no cards). Pass to skip.</span></span>
+            <input type="checkbox" data-testid="rule-specialBuild" checked={!rules.pairedPlayers && rules.specialBuild !== false} disabled={!!rules.pairedPlayers} onChange={() => save({ ...rules, specialBuild: rules.specialBuild === false })} />
+            <span><b>Special Building Phase</b> <span class="muted small">After each turn, everyone else in order may build or buy, wake or promote knights and buy city improvements (no trading, no cards). Pass to skip.</span></span>
+          </label>
+        )}
+        {big && !rules.pairedPlayers && rules.specialBuild !== false && (
+          <label class="check sub">
+            <input type="checkbox" data-testid="rule-sbpClassic" checked={!!rules.sbpClassic} onChange={() => save({ ...rules, sbpClassic: !rules.sbpClassic })} />
+            <span class="small">Our old limit: the Special Building Phase is only for building and buying</span>
+          </label>
+        )}
+        {big && (
+          <label class="check">
+            <input type="checkbox" data-testid="rule-pairedPlayers" checked={!!rules.pairedPlayers} onChange={() => save({ ...rules, pairedPlayers: !rules.pairedPlayers })} />
+            <span><b>Paired players</b> <span class="muted small">Instead of the Special Building Phase: after each turn, the player three seats on also builds, trades with the bank and plays a card (no rolling, no trading with players).</span></span>
+          </label>
+        )}
+        {big && (
+          <label class="check sub">
+            <input type="checkbox" data-testid="rule-classicHarbors56" checked={!!rules.classicHarbors56} onChange={() => save({ ...rules, classicHarbors56: !rules.classicHarbors56 })} />
+            <span class="small">Our old harbor mix on the big board (6 any-card, 5 single-card) instead of the official 5 and 6 (wool twice)</span>
           </label>
         )}
         <label class="check">

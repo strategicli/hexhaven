@@ -1,13 +1,13 @@
 // Small helpers shared by the river, caravan and harbor tests (not a test file itself).
 
-import { apply, createGameEvent, decide, legalCommands, makeRng } from '../../index.ts';
+import { LEGACY_DEFAULTS, apply, createGameEvent, decide, legalCommands, makeRng } from '../../index.ts';
 import type { Command, GameEvent, GameState, ModuleId } from '../../index.ts';
 
 export const players = [{ name: 'A' }, { name: 'B' }, { name: 'C' }];
 
 /** A game with these rule sets, played through setup, ready for the main phase (nobody has rolled). */
 export function started(modules: ModuleId[], seed = 7): GameState {
-  let s = apply(null, createGameEvent({ players, seed, rules: { modules } }));
+  let s = apply(null, createGameEvent({ players, seed, rules: { modules, options: { ...LEGACY_DEFAULTS } } }));
   while (s.phase === 'setup') s = step(s, s.current, legalCommands(s, s.current)[0]).state;
   return s;
 }

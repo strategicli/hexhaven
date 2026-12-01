@@ -1,13 +1,13 @@
 // Test helpers for the catch-up and event-deck rule sets (not a test file itself).
 
-import { apply, createGameEvent, decide, legalCommands, makeRng, production, type Command, type GameEvent, type GameState, type ModuleId } from '../../index.ts';
+import { LEGACY_DEFAULTS, apply, createGameEvent, decide, legalCommands, makeRng, production, type Command, type GameEvent, type GameState, type ModuleId } from '../../index.ts';
 
 export const rng = () => makeRng(7);
 
 /** A main-phase game: setup played by always taking the first legal move. */
 export function startGame(modules: ModuleId[], players = 3, seed = 3): GameState {
   const names = Array.from({ length: players }, (_, i) => ({ name: `P${i}` }));
-  let s = apply(null, createGameEvent({ players: names, seed, rules: { modules } }));
+  let s = apply(null, createGameEvent({ players: names, seed, rules: { modules, options: { ...LEGACY_DEFAULTS } } }));
   while (s.phase === 'setup') s = run(s, s.current, legalCommands(s, s.current)[0]);
   return s;
 }

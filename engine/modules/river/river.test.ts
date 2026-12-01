@@ -2,7 +2,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { apply, createGameEvent, victoryPoints } from '../../index.ts';
+import { LEGACY_DEFAULTS, apply, createGameEvent, victoryPoints } from '../../index.ts';
 import type { GameState } from '../../index.ts';
 import { coins } from '../coins.ts';
 import { isPoorest, richest, riverCorners, riverEdges } from './index.ts';
@@ -13,7 +13,7 @@ const setCoins = (s: GameState, purse: number[]) => ((s.ext.coins as number[]) =
 
 test('RIV-1: the river is a connected path of 7 to 10 sides on the standard board, ending on the coast', () => {
   for (let seed = 1; seed <= 60; seed++) {
-    const s = apply(null, createGameEvent({ players, seed, rules: { modules: ['river'] } }));
+    const s = apply(null, createGameEvent({ players, seed, rules: { modules: ['river'], options: { ...LEGACY_DEFAULTS } } }));
     const edges = riverEdges(s);
     assert.ok(edges.length >= 7 && edges.length <= 10, `seed ${seed}: ${edges.length} sides`);
     // walk it: each side shares a corner with the next, and no corner repeats
@@ -72,7 +72,7 @@ test('RIV-11: a settlement on a river corner pays 1 coin; upgrading it to a city
 });
 
 test('RIV-11: setup settlements on a river corner pay too', () => {
-  const s0 = apply(null, createGameEvent({ players, seed: 3, rules: { modules: ['river'] } }));
+  const s0 = apply(null, createGameEvent({ players, seed: 3, rules: { modules: ['river'], options: { ...LEGACY_DEFAULTS } } }));
   const corner = [...riverCorners(s0)][0];
   const { state } = step(s0, 0, { type: 'placeSettlement', vertex: corner });
   assert.equal(coins(state, 0), 1);

@@ -280,7 +280,7 @@ export function Game(props: GameProps) {
     const label = items.find((i) => i.key === mode)?.label.toLowerCase() ?? mode;
     status = picking ? `Tap the piece to move` : `Tap a glowing spot: ${label}`;
   } else if (state.sbp) {
-    status = botName(state.current) ? `${nameOf(state.current)} is thinking…` : myTurn ? 'Special Building Phase: build or buy, or pass' : `Special Building Phase: ${nameOf(state.current)} may build or buy`;
+    status = botName(state.current) ? `${nameOf(state.current)} is thinking…` : state.sbp.paired ? (myTurn ? 'Your paired turn: build, trade with the bank, play a card, or end it' : `Paired turn: ${nameOf(state.current)} may build and play a card`) : myTurn ? 'Special Building Phase: build or buy, or pass' : `Special Building Phase: ${nameOf(state.current)} may build or buy`;
   } else if (myTurn) status = state.hasRolled ? 'Your turn: build, trade, or end your turn' : 'Your turn: roll the dice';
   else status = botName(state.current) ? `${nameOf(state.current)} is thinking…` : `${nameOf(state.current)}'s turn`;
 
@@ -298,6 +298,7 @@ export function Game(props: GameProps) {
   };
 
   const canTrade = myTurn && freeToAct && !state.sbp; // no trading in the Special Building Phase
+  const canBank = myTurn && freeToAct && !(state.sbp && !state.sbp.paired); // a paired turn may still trade with the bank
   /** Not my turn, but I may still ask the current player for a trade (the engine allows exactly that). */
   const canOffer = me !== null && !myTurn && freeToAct && !state.sbp;
   const offersForMe = me !== null ? state.offers.filter((o) => o.to.includes(me)) : [];
@@ -432,7 +433,7 @@ export function Game(props: GameProps) {
               {tab === 'build' && me !== null && <BuildSheet onPreview={setPreview} state={state} me={me} items={items} legal={legal} myTurn={myTurn} freeToAct={freeToAct} mode={mode} setMode={setMode} send={sendCmd} />}
               {tab === 'trade' && me !== null && (
                 <>
-                  <BankTrade code={code} state={state} me={me} canTrade={canTrade} />
+                  <BankTrade code={code} state={state} me={me} canTrade={canBank} />
                   <Composer code={code} state={state} me={me} draft={draft} setDraft={setDraft} canTrade={canTrade} canOffer={canOffer} freeToAct={freeToAct} />
                 </>
               )}
@@ -464,10 +465,10 @@ function SpecialBuild({ state, me, nameOf, busy, onPass }: { state: GameState; m
   const later = sbp.left.map(nameOf);
   return (
     <div class="box sbp" data-testid="sbp-box">
-      <h3><Icon name="hammer" /> Special Building Phase</h3>
+      <h3><Icon name="hammer" /> {sbp.paired ? 'Paired turn' : 'Special Building Phase'}</h3>
       {mine ? (
         <>
-          <p>Your turn to build or buy. No trading and no playing cards.</p>
+          <p>{sbp.paired ? 'Your paired turn: build, trade with the bank and play a card. No rolling and no trading with players.' : 'Your turn to build or buy. No trading and no playing cards.'}</p>
           <div class="actions">
             <button class="primary big" data-testid="sbp-pass" disabled={busy} onClick={onPass}><Icon name="flag" size={24} /> Pass</button>
           </div>

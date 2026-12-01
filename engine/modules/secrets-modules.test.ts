@@ -3,14 +3,14 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { apply, createGameEvent, decide, legalCommands, makeRng, viewEvent, viewState, type GameEvent, type GameState, type ModuleId } from '../index.ts';
+import { LEGACY_DEFAULTS, apply, createGameEvent, decide, legalCommands, makeRng, viewEvent, viewState, type GameEvent, type GameState, type ModuleId } from '../index.ts';
 import { CARDS } from './knights/progress.ts';
 
 const HIDDEN = '?';
 
 function newGame(modules: ModuleId[], players: number, seed = 5): GameState {
   const names = Array.from({ length: players }, (_, i) => ({ name: `P${i}` }));
-  return apply(null, createGameEvent({ players: names, seed, rules: { modules, ...(players >= 5 ? { specialBuild: true } : {}) } }));
+  return apply(null, createGameEvent({ players: names, seed, rules: { modules, options: { ...LEGACY_DEFAULTS }, ...(players >= 5 ? { specialBuild: true } : {}) } }));
 }
 
 /** Play `steps` random legal moves; hand every step to `onStep`. */

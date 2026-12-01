@@ -115,8 +115,9 @@ test('KNT-17/KNT-18 improvements cost level+1 commodities, need a city, stop at 
   refuse(s, 0, { type: 'knights.improve', track: 'trade' });
 });
 
-test('KNT-13/KNT-21 commodities trade 4:1 even at a 3:1 harbor, 2:1 with the trading house', () => {
+test('KNT-13/KNT-21 (harborCommodities off, our old rule) commodities trade 4:1 even at a 3:1 harbor, 2:1 with the trading house', () => {
   const s = ready(game());
+  s.rules.options = { ...s.rules.options, 'knights.harborCommodities': false };
   const port = s.board.ports.find((p) => p.kind === 'any')!;
   s.buildings[s.board.edges[port.edge].vertices[0]] = { kind: 'settlement', owner: 0 };
   assert.equal(tradeRatio(s, 0, 'paper'), 4);

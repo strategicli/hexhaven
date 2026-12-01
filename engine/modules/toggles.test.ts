@@ -37,14 +37,14 @@ test('harbor.tieUnheld off: two rivals tied above the holder leave it with the h
   assert.equal(rightHolder([3, 4, 4], 0, true), 0);
 });
 
-test('river.penaltyLater off: the poorest player is poorest from the first turn', () => {
-  const s = game(['river'], { 'river.penaltyLater': false });
+test('river.penaltyLater on (our old rule): no penalty in the first round; the official default is immediate', () => {
+  const later = game(['river'], { 'river.penaltyLater': true });
+  addCoins(later, 1, 5);
+  assert.ok(![0, 2].some((x) => isPoorest(later, x)), 'old rule: no penalty in the first round');
+  const s = game(['river'], {});
   addCoins(s, 1, 5);
   const seat = [0, 2].find((x) => isPoorest(s, x));
   assert.notEqual(seat, undefined);
-  const later = game(['river'], {});
-  addCoins(later, 1, 5);
-  assert.ok(![0, 2].some((x) => isPoorest(later, x)), 'default: no penalty in the first round');
 });
 
 test('knights.sleepyRobber off: the robber works from the start', () => {

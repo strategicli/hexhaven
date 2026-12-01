@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  apply, buildGraph, createGameEvent, decide, hexCornerKeys, hexId, hexNeighbors, legalCommands, makeRng, replay,
+  LEGACY_DEFAULTS, apply, buildGraph, createGameEvent, decide, hexCornerKeys, hexId, hexNeighbors, legalCommands, makeRng, replay,
   type Actor, type AdminCommand, type Command, type GameEvent, type GameState, type Hex, type ModEvent,
 } from '../../index.ts';
 import { fish } from './index.ts';
@@ -14,7 +14,7 @@ const seat = (n: number): Actor => ({ kind: 'seat', seat: n });
 interface G { state: GameState; log: GameEvent[] }
 
 function game(rules: Record<string, unknown> = {}, seed = 7, players = 3): G {
-  const ev = createGameEvent({ players: Array.from({ length: players }, (_, i) => ({ name: `P${i}` })), seed, rules: { modules: ['fish'], ...rules } });
+  const ev = createGameEvent({ players: Array.from({ length: players }, (_, i) => ({ name: `P${i}` })), seed, rules: { modules: ['fish'], ...rules, options: { ...LEGACY_DEFAULTS, ...((rules.options as object) ?? {}) } } });
   const g: G = { state: apply(null, ev), log: [ev] };
   while (g.state.phase === 'setup') run(g, seat(g.state.current), legalCommands(g.state, g.state.current)[0]);
   return g;

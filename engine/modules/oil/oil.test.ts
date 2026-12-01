@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  apply, createGameEvent, decide, handTotal, hexNeighbors, hexId, legalCommands, makeRng, replay, victoryPoints,
+  LEGACY_DEFAULTS, apply, createGameEvent, decide, handTotal, hexNeighbors, hexId, legalCommands, makeRng, replay, victoryPoints,
   type Actor, type AdminCommand, type Command, type GameEvent, type GameState, type ModEvent,
 } from '../../index.ts';
 import { oil } from './index.ts';
@@ -14,7 +14,7 @@ const seat = (n: number): Actor => ({ kind: 'seat', seat: n });
 interface G { state: GameState; log: GameEvent[] }
 
 function game(rules: Record<string, unknown> = {}, seed = 7): G {
-  const ev = createGameEvent({ players: [{ name: 'A' }, { name: 'B' }, { name: 'C' }], seed, rules: { modules: ['oil'], ...rules } });
+  const ev = createGameEvent({ players: [{ name: 'A' }, { name: 'B' }, { name: 'C' }], seed, rules: { modules: ['oil'], ...rules, options: { ...LEGACY_DEFAULTS, ...((rules.options as object) ?? {}) } } });
   const g: G = { state: apply(null, ev), log: [ev] };
   while (g.state.phase === 'setup') run(g, seat(g.state.current), legalCommands(g.state, g.state.current)[0]);
   g.state.buildings = {};
@@ -270,7 +270,7 @@ test('fuzz: random play keeps oil conserved, pollution below 6, and replays iden
   for (let seed = 1; seed <= 6; seed++) {
     const rng = makeRng(seed);
     const g: G = (() => {
-      const ev = createGameEvent({ players: [{ name: 'A' }, { name: 'B' }, { name: 'C' }], seed, rules: { modules: ['oil'] } });
+      const ev = createGameEvent({ players: [{ name: 'A' }, { name: 'B' }, { name: 'C' }], seed, rules: { modules: ['oil'], options: { ...LEGACY_DEFAULTS } } });
       return { state: apply(null, ev), log: [ev] };
     })();
     for (let i = 0; i < 700 && g.state.phase !== 'over'; i++) {

@@ -2,7 +2,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { apply, createGameEvent, legalCommands, longestRoadLength, makeRng, viewEvent, viewState, victoryPoints } from '../../index.ts';
+import { LEGACY_DEFAULTS, apply, createGameEvent, legalCommands, longestRoadLength, makeRng, viewEvent, viewState, victoryPoints } from '../../index.ts';
 import type { GameState } from '../../index.ts';
 import { mainTurn, players, refusal, started, step } from '../river/testkit.ts';
 import { CAMELS, camelSides, caravan, openTrails, type CaravanState } from './index.ts';
@@ -28,7 +28,7 @@ function openVote(hands: [number, number][]): GameState {
 }
 
 test('CAR-1, CAR-2: the oasis is the desert; three trails start at its corners 0, 2 and 4', () => {
-  const s = apply(null, createGameEvent({ players, seed: 4, rules: { modules: ['caravan'] } }));
+  const s = apply(null, createGameEvent({ players, seed: 4, rules: { modules: ['caravan'], options: { ...LEGACY_DEFAULTS } } }));
   const desert = s.board.hexes.find((h) => h.terrain === 'desert')!;
   assert.equal(s.board.ext!.caravan.oasis, desert.id);
   assert.equal(cv(s).trails.length, 3);

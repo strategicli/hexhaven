@@ -65,7 +65,8 @@ test('the 5-6 player base board has 30 tiles, 2 deserts, 28 tokens and 11 harbor
     const count = (t: string) => b.hexes.filter((h) => h.terrain === t).length;
     assert.deepEqual(['forest', 'pasture', 'fields', 'hills', 'mountains'].map(count), [6, 6, 6, 5, 5]);
     assert.equal(b.ports.length, 11);
-    assert.equal(b.ports.filter((p) => p.kind === 'any').length, 6);
+    assert.equal(b.ports.filter((p) => p.kind === 'any').length, 5, 'BASE-H56: 5 any-card harbors');
+    assert.equal(b.ports.filter((p) => p.kind === 'wool').length, 2, 'BASE-H56: wool twice');
     // No 6 or 8 touches another (the default house rule), and no two harbors share a corner.
     const red = new Set(b.hexes.filter((h) => h.number === 6 || h.number === 8).map((h) => h.id));
     for (const id of red) {
@@ -90,7 +91,7 @@ test('the bank and development deck grow for 5-6 players; smaller games are unch
   assert.equal(four.board.hexes.length, 19);
   assert.equal(cardTotals({ ...four.rules, modules: ['knights', 'oil'] }, 4).paper, 12);
   assert.equal(cardTotals({ ...four.rules, modules: ['knights', 'oil'] }, 6).paper, 18);
-  assert.equal(cardTotals({ ...four.rules, modules: ['knights', 'oil'] }, 6).oil, 23);
+  assert.equal(cardTotals({ ...four.rules, modules: ['knights', 'oil'] }, 6).oil, 21); // OIL-20: official supply
 });
 
 test('the room can switch the Special Building Phase off for 5-6 players', () => {
@@ -190,8 +191,8 @@ test('Fisherfolk, Oil Wells, Keeps & Raiders and the other rule sets set up on t
     const touchesLand = b.vertices[Object.keys(b.vertices).find((v) => b.vertices[v].hexes.includes(id) && b.vertices[v].hexes.length > 1)!];
     assert.ok(touchesLand);
   }
-  assert.equal((b.ext!.oil as { wells: string[] }).wells.length, 6);
-  assert.equal((b.ext!.knights as { deckOrder: Record<string, string[]> }).deckOrder.trade.length, 21);
+  assert.equal((b.ext!.oil as { wells: string[] }).wells.length, 4); // OIL-20: official, 4 springs with 5-6 players
+  assert.equal((b.ext!.knights as { deckOrder: Record<string, string[]> }).deckOrder.trade.length, 18); // KNT-2 official: no extra cards at 5-6
   assert.ok((b.ext!.river as { edges: string[] }).edges.length >= 3);
   assert.ok(b.ext!.caravan.oasis);
   const g = mainGame(6, { modules: ['helpers'] });

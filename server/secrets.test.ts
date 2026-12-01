@@ -63,7 +63,7 @@ describe('per-seat views', () => {
 
   test('a saved game leaves out a caravan vote until it is revealed', async () => {
     const rooms = new Rooms(new SqliteStore(':memory:'));
-    const host = await rooms.create('Caravans', 'Ann', { modules: ['caravan'] });
+    const host = await rooms.create('Caravans', 'Ann', { modules: ['caravan'], options: { 'caravan.openVote': false } });
     const p2 = await rooms.join(host.code, 'Ben');
     const p3 = await rooms.join(host.code, 'Cat');
     const { code } = host;
