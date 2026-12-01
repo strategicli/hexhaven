@@ -86,6 +86,7 @@ hooks). Re-run `npm run sim:mods` after each merge: random mixes catch interacti
 3. **Setup advance is duplicated.** The second setup road may be a ship; `sea.shipBuilt` replays the core's `roadBuilt` setup bookkeeping (step, current seat, phase main). Exporting `advanceSetup(s)` from `game.ts` would remove that copy.
 4. **The fuzz sim never sets module options.** `scripts/sim.ts` should randomly set declared options (for example `sea.fog`) so the random fog map is fuzzed. Today fog is only played on the Hidden Coast board (it forces fog on), reached 50% of the time a sea game uses a board.
 5. **Sim cost with ships.** Long ship routes make the core's longest-trail search (`longestRoadLength`) and the per-event deep copy of `state.ext` the main cost: `--modules sea` runs about 1 s a game (base game about 0.03 s). Per-module copy-on-write for `ext` (the `ponytail:` note in `apply`) would help most.
+6. **Endless loop in the core when a hand is smaller than its discard prompt.** `discardOptions` in `engine/game.ts` loops forever if the hand holds fewer cards than `count`. The sim reaches this because it runs `admin.setHand` while a 7 is waiting (`node scripts/sim.ts --games 150 --modules sea` hangs at game 107, seed 1; not sea specific). Fix: clamp `count` to the hand total in `discardOptions` (and in the sim, do not set hands while a discard prompt is open).
 
 ### Workstream A notes (for the lead and the combined-play pass)
 
