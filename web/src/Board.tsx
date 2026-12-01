@@ -50,6 +50,19 @@ export interface Ghost {
 const MAX_ZOOM = 6;
 type View = [number, number, number, number];
 
+/** Keys that appeared since the last change (none on the first draw), so a new piece can pulse once. */
+function useFresh(keys: string[]): Set<string> {
+  const seen = useRef<{ sig: string; all: Set<string> | null; fresh: Set<string> }>({ sig: '', all: null, fresh: new Set() });
+  const sig = keys.join(';');
+  const r = seen.current;
+  if (sig !== r.sig) {
+    r.fresh = r.all ? new Set(keys.filter((k) => !r.all!.has(k))) : new Set();
+    r.all = new Set(keys);
+    r.sig = sig;
+  }
+  return r.fresh;
+}
+
 export function Board({ state, targets, ghost, discs = true, onVertex, onEdge, onHex }: { state: GameState; targets?: Targets; ghost?: Ghost | null; discs?: boolean; onVertex?: (v: string) => void; onEdge?: (e: string) => void; onHex?: (h: string) => void }) {
   const { board } = state;
   // "Fit" frame: tight around the corners and the harbor badges (with their 2:1 labels), a small margin all round.
@@ -137,6 +150,16 @@ export function Board({ state, targets, ghost, discs = true, onVertex, onEdge, o
     return px(hexCenter(q, r).join(','));
   };
   const layer = { state, px, center, size: SIZE };
+  // A piece that just went down (anyone's) pulses so the eye finds it.
+  const fresh = useFresh([...Object.keys(state.roads), ...Object.entries(state.buildings).map(([v, b]) => `${v}#${b.kind}`)]);
+  const freshSpots = [...fresh].map((k): [string, number, number] => {
+    if (k.includes('#')) {
+      const [x, y] = px(k.split('#')[0]);
+      return [k, x, y];
+    }
+    const [a, b] = k.split('|').map(px);
+    return [k, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  });
 
   return (
     <div class="board-box">
@@ -242,8 +265,9 @@ export function Board({ state, targets, ghost, discs = true, onVertex, onEdge, o
       {Object.entries(state.buildings).map(([v, b]) => {
         const [x, y] = px(v);
         const pts = piecePoints(b.kind, x, y);
-        return <polygon key={v} points={pts} fill={color(b.owner)} class={b.kind === "city" ? "piece city" : "piece"} data-testid={`building-${v}`} />;
+        return <polygon key={v} points={pts} fill={color(b.owner)} class={`piece${b.kind === "city" ? " city" : ""}${fresh.has(`${v}#${b.kind}`) ? " fresh" : ""}`} data-testid={`building-${v}`} />;
       })}
+      {freshSpots.map(([k, x, y]) => <circle key={k} cx={x} cy={y} r={14} class="fresh-ring" data-testid="fresh-ring" />)}
       {mods.map((m) => m.boardOver && <m.boardOver key={m.id} {...layer} />)}
       {ghost && (ghost.kind === 'road' ? (() => {
         const [a, b] = ghost.at.split('|').map(px);

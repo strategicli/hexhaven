@@ -6,7 +6,7 @@ import { useState } from 'preact/hooks';
 import { opt, type GameState, type ModPending } from '../../../engine/index.ts';
 import { camelLimit, camelVpCap, camelEdges, openTrails, oasisOf, type CaravanState } from '../../../engine/modules/caravan/index.ts';
 import { Icon } from '../icons.tsx';
-import { Err, ICON, useRun } from '../util.tsx';
+import { Err, ResIcon, useRun } from '../util.tsx';
 import type { BoardLayerProps, ViewProps, WebModule } from './api.ts';
 
 const TRAIL_COLOR = ['#e0703a', '#4aa6d8', '#a56bd6'];
@@ -59,7 +59,7 @@ const Dot = ({ i }: { i: number }) => <span style={{ display: 'inline-block', wi
 function Stepper({ label, value, max, onChange, id }: { label: string; value: number; max: number; onChange: (n: number) => void; id: string }) {
   return (
     <span class="caravan-step">
-      {ICON[id]} {label}
+      <ResIcon r={id} /> {label}
       <button class="chip" aria-label={`Less ${label}`} disabled={value <= 0} onClick={() => onChange(value - 1)}><Icon name="minus" size={14} /></button>
       <b data-testid={`caravan-bid-${id}`}>{value}</b>
       <button class="chip" aria-label={`More ${label}`} disabled={value >= max} onClick={() => onChange(value + 1)}><Icon name="plus" size={14} /></button>

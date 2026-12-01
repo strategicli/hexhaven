@@ -342,7 +342,7 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
     const oroll = state.orderRoll;
     if (cmd.type === 'rollOrder') {
       if (!oroll || oroll.fin) return fail('Nobody needs to roll for turn order');
-      return ok({ type: 'orderRolled', seat: me, dice: [randInt(rng, 1, 6), randInt(rng, 1, 6)] });
+      return ok({ type: 'orderRolled', seat: me, dice: [randInt(rng, 1, 6), randInt(rng, 1, 6)], tb: randInt(rng, 1, 1_000_000) });
     }
     if (cmd.type === 'rerollOrder') {
       if (!oroll?.fin) return fail('The turn order is not decided yet');
@@ -751,7 +751,7 @@ export function apply(state: GameState | null, event: GameEvent): GameState {
     pending: state.pending.map((x) => ({ ...x })),
     offers: state.offers.map((o) => ({ ...o, responses: { ...o.responses } })),
     setup: state.setup ? { ...state.setup } : null,
-    ...(state.orderRoll ? { orderRoll: { ...state.orderRoll, todo: [...state.orderRoll.todo], rolls: { ...state.orderRoll.rolls }, groups: state.orderRoll.groups.map((g) => [...g]), done: [...state.orderRoll.done] } } : {}),
+    ...(state.orderRoll ? { orderRoll: { ...state.orderRoll, todo: [...state.orderRoll.todo], rolls: { ...state.orderRoll.rolls }, groups: state.orderRoll.groups.map((g) => [...g]), done: [...state.orderRoll.done], ...(state.orderRoll.tb ? { tb: { ...state.orderRoll.tb } } : {}) } } : {}),
     seq: state.seq + 1,
     // ponytail: deep-copies all module state per event (plain-JSON copy, ~5x faster than
     // structuredClone); per-module copy-on-write if long replays get slow again
@@ -777,13 +777,22 @@ function freshOrderRoll(n: number, round: number): OrderRoll {
   return { todo: all, rolls: {}, groups: [all], done: [], round, fin: false };
 }
 
-/** One roll for turn order. When the round is complete, sort the group by total; ties roll again. */
-function applyOrderRolled(s: GameState, seat: number, dice: [number, number]): void {
+/**
+ * One roll for turn order. When the round is complete, sort the group by total. Ties are settled by the
+ * tie-breaker drawn with each roll, so one roll each sets the order; old games (no tie-breaker) roll again.
+ */
+function applyOrderRolled(s: GameState, seat: number, dice: [number, number], tb?: number): void {
   const r = s.orderRoll!;
   r.rolls[seat] = dice;
+  if (tb !== undefined) r.tb = { ...r.tb, [seat]: tb };
   r.todo = r.todo.filter((x) => x !== seat);
   if (r.todo.length === 0) {
     const total = (x: number) => r.rolls[x][0] + r.rolls[x][1];
+    const tbOf = (x: number) => r.tb?.[x];
+    if (r.groups[0].every((x) => tbOf(x) !== undefined)) {
+      const sorted = [...r.groups[0]].sort((a, b) => total(b) - total(a) || tbOf(b)! - tbOf(a)! || a - b);
+      r.groups = [...sorted.map((x) => [x]), ...r.groups.slice(1)];
+    }
     const byTotal = new Map<number, number[]>();
     for (const x of r.groups[0]) byTotal.set(total(x), [...(byTotal.get(total(x)) ?? []), x]);
     const subs = [...byTotal].sort((a, b) => b[0] - a[0]).map(([, g]) => g);
@@ -803,7 +812,7 @@ function applyOrderRolled(s: GameState, seat: number, dice: [number, number]): v
 function baseApply(s: GameState, event: BaseEvent): void {
   switch (event.type) {
     case 'orderRolled':
-      applyOrderRolled(s, event.seat, event.dice);
+      applyOrderRolled(s, event.seat, event.dice, event.tb);
       break;
     case 'orderRerolled':
       s.orderRoll = freshOrderRoll(s.players.length, s.orderRoll!.round + 1);

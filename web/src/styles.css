@@ -349,3 +349,20 @@ details.adv[open] { display: flex; flex-direction: column; gap: 8px; }
 .adv-step { display: inline-flex; align-items: center; gap: 4px; }
 .adv-step button { min-width: 44px; padding: 0; font-size: 1.25rem; }
 .adv-step input { width: 64px; text-align: center; padding: 0 4px; }
+
+/* ---- what just happened: card count pops and new-piece pulse ---- */
+.rcard { position: relative; }
+.rcard .delta { position: absolute; top: -6px; right: -4px; font-style: normal; font-weight: 800; font-size: 1rem; padding: 0 6px; border-radius: 999px; pointer-events: none; animation: delta-pop 2s ease-out forwards; }
+.rcard .delta.up { background: #3fbf5f; color: #08200f; }
+.rcard .delta.down { background: #e0654f; color: #2a0c06; }
+@keyframes delta-pop { 0% { transform: translateY(6px) scale(0.6); opacity: 0; } 15% { transform: translateY(0) scale(1.15); opacity: 1; } 70% { transform: translateY(-4px); opacity: 1; } 100% { transform: translateY(-14px); opacity: 0; } }
+.fresh-ring { fill: none; stroke: #fff; stroke-width: 3; pointer-events: none; transform-box: fill-box; transform-origin: center; animation: fresh-ring 0.9s ease-out 3 forwards; }
+@keyframes fresh-ring { from { transform: scale(0.5); opacity: 1; } to { transform: scale(2.6); opacity: 0; } }
+.piece.fresh { transform-box: fill-box; transform-origin: center; animation: fresh-piece 0.5s ease-out 2; }
+@keyframes fresh-piece { 50% { transform: scale(1.35); } }
+@media (prefers-reduced-motion: reduce) {
+  .rcard .delta { animation: delta-fade 2s linear forwards; }
+  .fresh-ring { animation: delta-fade 2.7s linear forwards; transform: scale(1.6); }
+  .piece.fresh { animation: none; }
+}
+@keyframes delta-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }

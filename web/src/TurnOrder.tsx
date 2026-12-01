@@ -39,6 +39,7 @@ export function TurnOrder({ state, me, admin, nameOf, send }: { state: GameState
       </ol>
       {tied && <p class="small muted" data-testid="order-tie">A tie! Tied players roll again.</p>}
       {r.fin && <p class="small">{nameOf(r.done[0])} goes first. Order of play is set.</p>}
+      {r.fin && r.tb && new Set(r.done.map(total)).size < r.done.length && <p class="small muted" data-testid="order-tie-settled">Equal rolls were settled by a coin toss.</p>}
       {myRoll && (
         <button class="primary big" data-testid="order-roll" onClick={() => run(() => send({ type: 'rollOrder' }))}>
           <Icon name="dice-five" size={24} /> Roll for turn order

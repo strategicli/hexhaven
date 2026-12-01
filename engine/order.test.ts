@@ -50,3 +50,27 @@ test('without the roll, games are unchanged (seat order, no orderRoll)', () => {
   assert.equal(s.orderRoll, undefined);
   assert.equal(s.order, undefined);
 });
+
+test('one roll each sets the order: equal totals are settled by the hidden tie-breaker, nobody rolls again', () => {
+  let s = start();
+  const rollTb = (st: GameState, dice: [number, number], tb: number) => apply(st, { type: 'orderRolled', seat: st.current, dice, tb });
+  s = rollTb(s, [3, 3], 10); // A: 6
+  s = rollTb(s, [6, 5], 5); // B: 11
+  s = rollTb(s, [4, 2], 90); // C: 6, wins the tie with A
+  assert.equal(s.orderRoll!.fin, true);
+  assert.deepEqual(s.order, [1, 2, 0]);
+  assert.equal(s.orderRoll!.round, 1);
+});
+
+test('rolling through decide always settles in one round, even with five players', () => {
+  for (let seed = 1; seed <= 30; seed++) {
+    let s = apply(null, createGameEvent({ players: ['A', 'B', 'C', 'D', 'E'].map((name) => ({ name })), seed, rules: { turnOrderRoll: true } }));
+    for (let i = 0; i < 5; i++) {
+      const r = decide(s, { kind: 'seat', seat: s.current }, { type: 'rollOrder' });
+      assert.ok(r.ok);
+      if (r.ok) s = r.events.reduce(apply, s);
+    }
+    assert.equal(s.orderRoll!.fin, true, `seed ${seed}`);
+    assert.equal(s.order!.length, 5);
+  }
+});

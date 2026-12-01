@@ -5,18 +5,19 @@
 import '../../../engine/index.ts'; // first, so the engine finishes loading before its module files
 import type { Command, GameState, ModPending } from '../../../engine/index.ts';
 import { HELPER_INFO, eligible, hs } from '../../../engine/modules/helpers/index.ts';
-import { Err, ICON, LABEL, useRun } from '../util.tsx';
+import type { ComponentChildren } from 'preact';
+import { CardName, Err, useRun } from '../util.tsx';
 import type { ViewProps, WebModule } from './api.ts';
 
-const card = (k: unknown) => `${ICON[k as string] ?? ''} ${LABEL[k as string] ?? k}`;
+const card = (k: unknown) => <CardName r={k as string} />;
 const nameOf = (id: string | null | undefined) => (id ? HELPER_INFO[id]?.name ?? id : 'no helper');
 
-function useLabel(cmd: Command): string {
+function useLabel(cmd: Command): ComponentChildren {
   const c = cmd as Record<string, unknown>;
-  if (c.give) return `2 ${card(c.give)} for 1 ${card(c.resource)}`;
+  if (c.give) return <>2 {card(c.give)} for 1 {card(c.resource)}</>;
   if (c.target !== undefined) return 'Take a card from a richer player';
-  if (c.drop) return `Drop ${card(c.drop)} from the next build`;
-  if (c.resource) return `Take ${card(c.resource)}`;
+  if (c.drop) return <>Drop {card(c.drop)} from the next build</>;
+  if (c.resource) return <>Take {card(c.resource)}</>;
   return 'Use it';
 }
 

@@ -1,12 +1,13 @@
 // UI for Keeps & Raiders (knights). Owner: workstream B. API: web/src/modules/api.ts.
 // Art stand-ins (emoji, plain shapes) are listed in docs/ART_NEEDED.md.
 
+import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { RESOURCES, type Command, type GameState, type ModPending } from '../../../engine/index.ts';
 import { CARDS } from '../../../engine/modules/knights/progress.ts';
 import { TRACKS, TRACK_COMMODITY, TRACK_NAME, ks, raiderAt, type KState, type Track } from '../../../engine/modules/knights/state.ts';
 import { Icon } from '../icons.tsx';
-import { Err, ICON, LABEL, useRun } from '../util.tsx';
+import { CardName, Err, LABEL, ResIcon, useRun } from '../util.tsx';
 import type { BoardLayerProps, BuildItem, ViewProps, WebModule } from './api.ts';
 
 const TRACK_COLOR: Record<Track, string> = { trade: '#d9a400', politics: '#2f6fd0', science: '#2f9a4a' };
@@ -36,11 +37,11 @@ const PROMPT_TEXT: Record<string, (who: string, mine: boolean, p: ModPending) =>
   'knights.removeKnight': (w, m) => (m ? 'Turncoat! Tap one of your knights to remove' : `${w} is removing a knight`),
 };
 
-function cmdLabel(c: Command, state: GameState, nameOf: (s: number) => string): string {
+function cmdLabel(c: Command, state: GameState, nameOf: (s: number) => string): ComponentChildren {
   const x = c as Record<string, any>;
   if (c.type === 'knights.finish') return 'Done';
   if (c.type === 'knights.defenderPick') return x.track ? `${TRACK_NAME[x.track as Track]} deck` : 'No cards left: skip';
-  if (c.type === 'knights.aqueductPick') return x.resource ? `${ICON[x.resource]} ${LABEL[x.resource]}` : 'No thanks';
+  if (c.type === 'knights.aqueductPick') return x.resource ? <CardName r={x.resource} /> : 'No thanks';
   if (c.type === 'knights.progressDiscard') return `Put back ${CARDS[x.card]?.name ?? x.card}`;
   void state;
   void nameOf;
@@ -143,13 +144,13 @@ function PlayCard({ view, card }: { view: ViewProps; card: string }) {
   if (!playable) controls = <small class="muted">{def.beforeRoll ? 'Play before you roll' : 'Not playable now'}</small>;
   else if (param === 'resource' || param === 'commodity') {
     const list = param === 'resource' ? RESOURCES : COMMODITY_LIST;
-    controls = <div class="chips">{list.map((r) => <button key={r} class="chip" onClick={() => play({ resource: r })}>{ICON[r]} {LABEL[r]}</button>)}</div>;
+    controls = <div class="chips">{list.map((r) => <button key={r} class="chip" onClick={() => play({ resource: r })}><CardName r={r} /></button>)}</div>;
   } else if (param === 'resources' || param === 'commodities') {
     const list = param === 'resources' ? RESOURCES : COMMODITY_LIST;
     controls = (
       <div class="chips">
-        {list.map((r) => <button key={r} class="chip" onClick={() => setPicks(picks.length >= 2 ? [r] : [...picks, r])}>{ICON[r]} {LABEL[r]}</button>)}
-        <span class="small">{picks.map((r) => ICON[r]).join(' ') || 'pick 2'}</span>
+        {list.map((r) => <button key={r} class="chip" onClick={() => setPicks(picks.length >= 2 ? [r] : [...picks, r])}><CardName r={r} /></button>)}
+        <span class="small">{picks.length ? picks.map((r, i) => <ResIcon key={i} r={r} alt={LABEL[r]} />) : 'pick 2'}</span>
         <button class="chip" disabled={picks.length !== 2} onClick={() => play({ resources: picks })}><Icon name="check" size={16} /> Take</button>
       </div>
     );

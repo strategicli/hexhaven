@@ -2,7 +2,7 @@
 
 import { victoryTarget, type GameState, type ModCommand } from '../../../engine/index.ts';
 import { fishCost, type FishOption, type FishState } from '../../../engine/modules/fish/index.ts';
-import { Err, ICON, LABEL, useRun } from '../util.tsx';
+import { CardName, Err, useRun } from '../util.tsx';
 import type { BoardLayerProps, ViewProps, WebModule } from './api.ts';
 
 const fx = (state: GameState): FishState => state.ext.fish;
@@ -57,7 +57,7 @@ function Panel({ state, me, legal, send, nameOf }: ViewProps) {
   const x = fx(state);
   const mod = (c: unknown) => c as ModCommand;
   const spends = (o: FishOption) => legal.filter((c) => c.type === 'fish.spend' && mod(c).option === o);
-  const label = (o: FishOption, c: ModCommand) => (o === 'steal' ? nameOf(c.target as number) : o === 'bank' ? `${ICON[c.resource as string]} ${LABEL[c.resource as string]}` : 'Do it');
+  const label = (o: FishOption, c: ModCommand) => (o === 'steal' ? nameOf(c.target as number) : o === 'bank' ? <CardName r={c.resource as string} /> : 'Do it');
   const passes = legal.filter((c) => c.type === 'fish.passBoot');
   return (
     <div class="box" data-testid="fish-panel">

@@ -177,8 +177,10 @@ export interface TradeOffer {
 export interface OrderRoll {
   /** Seats that still have to roll in this round, in rolling order. */
   todo: number[];
-  /** Each seat's latest roll (a tie makes the tied seats roll again, replacing theirs). */
+  /** Each seat's latest roll (in old games a tie made the tied seats roll again, replacing theirs). */
   rolls: Record<number, [number, number]>;
+  /** Hidden tie-breakers drawn with each roll: equal totals are settled by these, so one roll each decides the order. */
+  tb?: Record<number, number>;
   /** Groups of seats not yet put in order, best first; the first is rolling now. */
   groups: number[][];
   /** Seats already put in order, first to play first. */
@@ -293,7 +295,7 @@ export type BaseEvent =
       players: { seat: number; name: string; color: string }[];
       rules: HouseRules;
     }
-  | { type: 'orderRolled'; seat: number; dice: [number, number] }
+  | { type: 'orderRolled'; seat: number; dice: [number, number]; /** Tie-breaker drawn with the roll (absent in old games, where ties rolled again). */ tb?: number }
   | { type: 'orderRerolled'; seat: number }
   /** `ignored`: earlier white-dice rolls of 7 that Gentle start threw away, in order. */
   | { type: 'rolled'; seat: number; dice: Dice; gains: Record<number, Hand>; ignored?: [number, number][] }

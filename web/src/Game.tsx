@@ -110,13 +110,15 @@ export interface GameProps {
   chat: ChatMsg[];
   /** Name of a computer whose moves are still being shown, if any. */
   thinking: string | null;
+  /** What is happening right now, in words ("Computer 2 is rolling…", "Ann built a road"). */
+  narration: string | null;
   /** Sends my move (placements show on the board before the server answers). */
   send: (c: Command) => Promise<void>;
   onChanged: () => Promise<void> | void;
 }
 
 export function Game(props: GameProps) {
-  const { room, code, mySeat: me, isAdmin, chat, thinking, discs } = props;
+  const { room, code, mySeat: me, isAdmin, chat, thinking, narration, discs } = props;
   const state = room.state!;
   const [mode, setMode] = useState<Mode>(null);
   const [tab, setTab] = useState<Tab>(me === null ? 'log' : 'build');
@@ -250,7 +252,8 @@ export function Game(props: GameProps) {
   const botName = (s: number) => room.seats.find((x) => x.seat === s)?.bot != null;
   let status: string;
   if (over) status = `${nameOf(state.winner ?? state.current)} won the game!`;
-  else if (thinking) status = `${thinking} is thinking…`;
+  else if (thinking) status = narration ?? `${thinking} is thinking…`;
+  else if (narration && !(me !== null && (myTurn || !!myDiscard || promptMine || (!anyDiscard && !!top && top.seat === me)))) status = narration; // what someone else just did, while nothing is asked of me
   else if (state.orderRoll && !state.orderRoll.fin) {
     status = myTurn ? 'Roll the dice to see who goes first' : `${nameOf(state.current)} is rolling for turn order`;
   } else if (state.phase === 'setup') {
@@ -376,7 +379,7 @@ export function Game(props: GameProps) {
             onClick={(e) => { if (e.detail === 0) setSnap(nextSnap[snap]); }}><i /></button>
           {me !== null && !over && (
             <div class="side-fixed">
-              {mp && view && <MyHand view={view} mods={mods} aside={compactPrimary && !confirmEnd ? endTurnBtn : null} />}
+              {mp && view && <MyHand key={me} view={view} mods={mods} aside={compactPrimary && !confirmEnd ? endTurnBtn : null} />}
               <TurnOrder state={state} me={me} admin={isAdmin} nameOf={nameOf} send={sendCmd} />
               {state.sbp && !myPrompt && <SpecialBuild state={state} me={me} nameOf={nameOf} busy={busy} onPass={() => send({ type: 'endTurn' })} />}
               {preview && (
@@ -531,12 +534,28 @@ function MyHand({ view, mods, aside }: { view: ViewProps; mods: WebModule[]; asi
   const { state, me } = view;
   const p = state.players[me];
   const total = victoryPoints(state, me, { includeHidden: true });
+  // "+1" / "-1" pops on a card whose count just changed, then fades.
+  const handSig = JSON.stringify(p.hand);
+  const prevHand = useRef<Record<string, number> | null>(null);
+  const [delta, setDelta] = useState<{ d: Record<string, number>; k: number }>({ d: {}, k: 0 });
+  useEffect(() => {
+    const was = prevHand.current;
+    prevHand.current = { ...p.hand };
+    if (!was) return;
+    const d: Record<string, number> = {};
+    for (const r of Object.keys(p.hand)) if ((p.hand[r] ?? 0) !== (was[r] ?? 0)) d[r] = (p.hand[r] ?? 0) - (was[r] ?? 0);
+    if (!Object.keys(d).length) return;
+    setDelta((o) => ({ d, k: o.k + 1 }));
+    const t = window.setTimeout(() => setDelta((o) => ({ ...o, d: {} })), 2000);
+    return () => clearTimeout(t);
+  }, [handSig]);
   return (
     <div class="hand" data-testid="hand">
       <div class="cards">
         {cardKinds(state).map((r) => (
           <span key={r} class={`rcard ${p.hand[r] ? '' : 'zero'}`} style={{ '--c': RES_COLOR[r] }} data-testid={`hand-${r}`}>
             {HAS_ART.has(r) ? <img class="rcard-img" src={art(`card-${r}`)} alt="" width={40} height={60} /> : <span class="em">{ICON[r]}</span>}
+            {delta.d[r] ? <i key={delta.k} class={`delta ${delta.d[r] > 0 ? 'up' : 'down'}`} data-testid={`delta-${r}`} aria-hidden="true">{delta.d[r] > 0 ? '+' : ''}{delta.d[r]}</i> : null}
             <b>{p.hand[r]}</b>
             <small>{LABEL[r]}</small>
           </span>
