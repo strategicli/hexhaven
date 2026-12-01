@@ -95,7 +95,7 @@ export function AdvancedRules(p: AdvancedProps) {
   const players = p.players;
   const toRow = (key: string, o: ModuleOption): Row => ({ key, kind: 'option', label: o.label, min: o.min ?? 0, max: o.max ?? 99, std: stdOf(key, players) as number, lock: !!o.lock });
   const stepper = (r: Row) => {
-    const v = valueOf(p, r);
+    const v = r.kind === "field" && r.key === "victoryPoints" ? (p.rules.victoryPoints ?? moduleVp(on)) : valueOf(p, r);
     const standard = r.kind === 'field' && r.key === 'victoryPoints' ? moduleVp(on) : r.std;
     return (
       <Stepper key={r.key} row={{ ...r, std: standard }} value={v} disabled={p.started && r.lock}
