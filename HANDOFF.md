@@ -96,3 +96,6 @@ _None yet._
 - Every open rules decision uses the spec's default, AND each one gets an admin toggle in room settings so the admin can change it (knights block ships, robber/pirate asleep until first raider attack, helper eligibility, Underdog Coin tie, Gold River penalty start, Harbor Master tie). Integration step adds these toggles.
 - Mobile layout: Option 1 (bottom sheet drawer with peek/half/full) approved. Mockup: C:\dev\_scratch\hexhaven-mobile-layouts.html. Build it after v2/polish lands, by a builder agent.
 - Polish items 10-12 added: bigger dice/result, probability dots under numbers (work without number discs), harbor badges pushed off the coast.
+## Drawer
+
+Phone layout (under 900 px) is a bottom sheet: handle + hand + primary button + tabs; peek / half / full; tapping the handle cycles, dragging snaps; tapping a tab opens half; choosing a build item drops back to peek. Desktop unchanged. Zoom controls moved to the top of the board on phones. Code: Game.tsx (snap state) and the end of styles.css. Nothing left.
