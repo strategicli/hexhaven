@@ -42,6 +42,7 @@ const { values } = parseArgs({
     'turn-cap': { type: 'string', default: '300' },
     modules: { type: 'string', default: '' }, // rule sets on in every game
     mix: { type: 'boolean', default: false }, // a random mix of rule sets per game
+    ab: { type: 'boolean', default: false }, // A/B check: Hard with rule-set helpers vs 3 Medium that ignore them, then Hard without them vs the same
   },
 });
 const turnCap = Number(values['turn-cap']);
@@ -78,9 +79,11 @@ interface Setup {
   levels: BotLevel[];
   hardSeat: number | null;
   rules?: Partial<HouseRules>;
+  /** Seats that ignore the rule-set helpers. */
+  plain?: number[];
 }
 
-function playGame(levels: BotLevel[], seed: number, rules: Partial<HouseRules> = {}): Result {
+function playGame(levels: BotLevel[], seed: number, rules: Partial<HouseRules> = {}, plain: number[] = []): Result {
   const rng = makeRng(seed * 7919 + 13);
   const bots = new Map(levels.map((l, i) => [i, l] as const));
   const label = rules.modules?.length ? ` [${rules.modules.join('+')}${rules.scenario ? ` on ${rules.scenario}` : ''}]` : '';
@@ -89,7 +92,7 @@ function playGame(levels: BotLevel[], seed: number, rules: Partial<HouseRules> =
   let actions = 0;
   while (state.phase !== 'over') {
     if (state.turn > turnCap) return { winner: null, turns: state.turn, failure: values.mix ? `hit the ${turnCap}-turn cap${label}` : undefined };
-    const move = nextBotMove(state, bots, rng);
+    const move = nextBotMove(state, bots, rng, { plain: new Set(plain) });
     if (!move) return { winner: null, turns: state.turn, failure: `stalled${label} (turn ${state.turn}, pending ${JSON.stringify(state.pending)}, offers ${JSON.stringify(state.offers)})` };
     const res = decide(state, { kind: 'seat', seat: move.seat }, move.command, rng);
     if (!res.ok) return { winner: null, turns: state.turn, failure: `seat ${move.seat} (${bots.get(move.seat)}) played an illegal ${JSON.stringify(move.command)}${label}: ${res.error}` };
@@ -137,8 +140,8 @@ function series(label: string, games: number, make: (g: number) => Setup, seed0:
   const winsBySeat: Record<string, number> = {};
   const t0 = performance.now();
   for (let g = 0; g < games; g++) {
-    const { levels, hardSeat, rules } = make(g);
-    const r = playGame(levels, seed0 * 100000 + g, rules);
+    const { levels, hardSeat, rules, plain } = make(g);
+    const r = playGame(levels, seed0 * 100000 + g, rules, plain);
     if (r.failure) {
       problems++;
       console.error(`  FAILURE in ${label} game ${g}: ${r.failure}`);
@@ -192,6 +195,15 @@ if (values.quick) {
     const { count, rules } = table(g);
     return { levels: Array.from({ length: count }, () => pickOne(rng, LEVELS)), hardSeat: null, rules };
   }, seed0);
+} else if (values.ab) {
+  const duel = (hardPlain: boolean) => (g: number): Setup => {
+    const { count, rules } = table(g, 4);
+    const hardSeat = g % count;
+    const levels = Array.from({ length: count }, (_, i) => (i === hardSeat ? 'hard' : 'medium')) as BotLevel[];
+    return { levels, hardSeat, rules, plain: levels.map((_, i) => i).filter((i) => i !== hardSeat || hardPlain) };
+  };
+  series('Hard + helpers vs 3 plain Medium', games, duel(false), seed0);
+  series('Hard plain vs 3 plain Medium    ', games, duel(true), seed0);
 } else if (values.mix) {
   const all = (level: BotLevel) => (g: number): Setup => {
     const { count, rules } = table(g);

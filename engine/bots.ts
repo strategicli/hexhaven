@@ -60,6 +60,8 @@ export interface BotOptions {
   offered?: ReadonlySet<number>;
   /** Ids of open offers that waited too long for an answer. The offering bot withdraws them and moves on. */
   expired?: ReadonlySet<number>;
+  /** Seats that play the core plan only and ignore rule-set helpers (the sim uses this to measure what the helpers add). */
+  plain?: ReadonlySet<number>;
 }
 
 // ---- board knowledge (cached per board) ---------------------------------------
@@ -488,11 +490,12 @@ export const pickOne = <T>(rng: Rng, xs: readonly T[]): T => xs[Math.floor(rng()
 
 /** Candidate commands in order of preference, or null when the seat should simply wait. */
 function propose(state: GameState, seat: number, level: BotLevel, rng: Rng, opts: BotOptions): Command[] | null {
+  const modTurns = (s: GameState, st: number, l: BotLevel, r: Rng): Command[] => (opts.plain?.has(st) ? [] : moduleTurns(s, st, l, r));
   const me = state.players[seat];
   const myDiscard = state.pending.find((p) => p.kind === 'discard' && p.seat === seat);
   if (myDiscard?.kind === 'discard') {
     if (level === 'easy') return legalCommands(state, seat).filter((c) => c.type === 'discard').sort(() => rng() - 0.5);
-    return [...moduleTurns(state, seat, level, rng), { type: 'discard', cards: discardCards(state, seat, myDiscard.count, level) }];
+    return [...modTurns(state, seat, level, rng), { type: 'discard', cards: discardCards(state, seat, myDiscard.count, level) }];
   }
   if (state.pending.some((p) => p.kind === 'discard')) return null;
 
@@ -502,7 +505,7 @@ function propose(state: GameState, seat: number, level: BotLevel, rng: Rng, opts
     if (state.orderRoll && !state.orderRoll.fin) return [{ type: 'rollOrder' }];
     const legal = legalCommands(state, seat);
     if (level === 'easy') return legal.sort(() => rng() - 0.5);
-    const mods = moduleTurns(state, seat, level, rng); // e.g. Open Seas: a ship as the second starting road
+    const mods = modTurns(state, seat, level, rng); // e.g. Open Seas: a ship as the second starting road
     if (!state.setup!.vertex) {
       return legalSettlementSpots(state, seat)
         .map((v) => [v, siteValue(state, seat, v, level)] as const)
@@ -521,7 +524,7 @@ function propose(state: GameState, seat: number, level: BotLevel, rng: Rng, opts
   const mine = state.pending.find((p) => p.seat === seat);
   if (mine?.kind === 'moveRobber') {
     if (level === 'easy') return legalCommands(state, seat).sort(() => rng() - 0.5);
-    return [...moduleTurns(state, seat, level, rng), { type: 'moveRobber', hex: robberHex(state, seat, level) }]; // a rule set may prefer its own piece (the pirate)
+    return [...modTurns(state, seat, level, rng), { type: 'moveRobber', hex: robberHex(state, seat, level) }]; // a rule set may prefer its own piece (the pirate)
   }
   if (mine?.kind === 'steal') {
     if (level === 'easy') return [{ type: 'steal', victim: pickOne(rng, mine.victims) }];
@@ -539,7 +542,7 @@ function propose(state: GameState, seat: number, level: BotLevel, rng: Rng, opts
   }
   // A prompt that belongs to a rule set goes to that rule set's bot; with no answer from it (or on Easy), any legal reply, so a computer never stalls.
   if (mine && mine.kind.includes('.')) {
-    const answer = level === 'easy' ? null : moduleById(mine.kind.split('.')[0])?.bot?.prompt?.(state, seat, mine, level, rng);
+    const answer = level === 'easy' || opts.plain?.has(seat) ? null : moduleById(mine.kind.split('.')[0])?.bot?.prompt?.(state, seat, mine, level, rng);
     return [...(answer ? [answer] : []), ...legalCommands(state, seat).sort(() => rng() - 0.5)];
   }
   if (state.pending.length) return null;
@@ -555,7 +558,7 @@ function propose(state: GameState, seat: number, level: BotLevel, rng: Rng, opts
   if (!state.hasRolled) {
     const out: Command[] = [];
     const robberHere = Object.entries(state.buildings).some(([v, b]) => b.owner === seat && state.board.vertices[v].hexes.includes(state.board.robber) && pipsOf(geo(state.board).hex.get(state.board.robber)!.number) >= 3);
-    if (level !== 'easy') out.push(...moduleTurns(state, seat, level, rng));
+    if (level !== 'easy') out.push(...modTurns(state, seat, level, rng));
     if (level !== 'easy' && hasPlayable(state, seat, 'knight') && robberHere) out.push({ type: 'playKnight' });
     out.push({ type: 'roll' });
     return out;
@@ -565,7 +568,7 @@ function propose(state: GameState, seat: number, level: BotLevel, rng: Rng, opts
   const talk = settleOffers(state, seat, opts);
   if (talk.wait) return talk.cmds.length ? talk.cmds : null;
   const plan = level === 'medium' ? mediumTurn(state, seat, opts) : hardTurn(state, seat, opts);
-  return [...talk.cmds, ...moduleTurns(state, seat, level, rng), ...plan];
+  return [...talk.cmds, ...modTurns(state, seat, level, rng), ...plan];
 }
 
 /** Trade offers this seat is part of: the commands to try first, and whether to hold the turn until a person answers. */
