@@ -25,6 +25,58 @@ export interface FishState {
   fish: number[];
   /** Has the boot been given away this turn? */
   passed: boolean;
+  /** Official fish rules (option officialFish): the tokens each seat holds (at most 7). `fish` stays their sum. Empty otherwise. */
+  tokens: (1 | 2 | 3)[][];
+}
+
+/** FSH-20: most fish tokens a player may hold under the official rules. */
+export const MAX_TOKENS = 7;
+const official = (s: { rules: HouseRules }): boolean => opt<boolean>(s, 'fish', 'officialFish');
+
+/** Apply one `fish.drawn` event to a fish state (shared by the reducer and the roll's own simulation). */
+function applyDraw(x: FishState, ev: GameEvent, off: boolean): void {
+  const e = ev as GameEvent & Record<string, any>;
+  const seat = e.seat as number;
+  if (e.bag) {
+    x.bag = e.bag as Token[];
+    x.idx = 0;
+    x.discard = [];
+  }
+  const token = e.token as Token; // named by the event so a hidden view (face-down bag) agrees
+  x.bag[x.idx++] = token;
+  if (token === 'boot') {
+    x.boot = seat;
+  } else if (!off) {
+    x.fish[seat] += token;
+    x.discard.push(token);
+  } else {
+    // FSH-20: with 7 tokens a better draw swaps your smallest token; otherwise the draw goes back.
+    const mine = x.tokens[seat];
+    if (mine.length < MAX_TOKENS) {
+      mine.push(token);
+      x.fish[seat] += token;
+    } else {
+      const low = Math.min(...mine) as 1 | 2 | 3;
+      if (token > low) {
+        mine[mine.indexOf(low)] = token;
+        x.fish[seat] += token - low;
+        x.discard.push(low);
+      } else x.discard.push(token);
+    }
+  }
+}
+
+/** FSH-21: the tokens a player pays for `cost` fish: the fewest wasted fish, then the fewest tokens. No change is given. */
+export function payTokens(held: number[], cost: number): number[] {
+  let best: number[] = [];
+  let waste = Infinity;
+  for (let mask = 1; mask < 1 << held.length; mask++) {
+    const pick = held.filter((_, i) => mask & (1 << i));
+    const sum = pick.reduce((a, b) => a + b, 0);
+    if (sum < cost) continue;
+    if (sum - cost < waste || (sum - cost === waste && pick.length < best.length)) [best, waste] = [pick, sum - cost];
+  }
+  return best;
 }
 
 export const GROUND_NUMBERS = [4, 5, 6, 8, 9, 10];
@@ -86,6 +138,7 @@ export const fish: RulesModule = {
   blurb: 'Fishing grounds and a lake give fish to spend on small favors.',
   group: 'addon',
   options: {
+    officialFish: { label: 'Fish are tokens: at most 7 (a better draw swaps your smallest), extra fish are lost when you spend, a short supply pays nobody, and a second settlement beside a fishing ground earns a token (off: fish are a plain count)', default: true, legacy: false },
     cap: { label: 'Most fish a player can keep (0 = no limit)', default: 0, min: 0, max: 30 },
     "cost.robber": { label: "Send the robber away: fish", default: 2, min: 1, max: 30, adv: true, group: "Fish" },
     "cost.steal": { label: "Steal a card: fish", default: 3, min: 1, max: 30, adv: true, group: "Fish" },
@@ -165,7 +218,7 @@ export const fish: RulesModule = {
   },
 
   init(s) {
-    s.ext.fish = { bag: [...s.board.ext!.fish.bag], idx: 0, discard: [], boot: null, fish: s.players.map(() => 0), passed: false } satisfies FishState;
+    s.ext.fish = { bag: [...s.board.ext!.fish.bag], idx: 0, discard: [], boot: null, fish: s.players.map(() => 0), passed: false, tokens: s.players.map(() => []) } satisfies FishState;
   },
 
   // ---- rolls: FSH-10 .. FSH-13 ----
@@ -182,33 +235,19 @@ export const fish: RulesModule = {
         if (b && v.hexes.includes(id)) draws[b.owner] = (draws[b.owner] ?? 0) + (b.kind === 'city' ? 2 : 1);
       }
     }
-    const x = fishState(state);
-    let bag = x.bag;
-    let idx = x.idx;
-    let discard = [...x.discard];
-    const out: GameEvent[] = [];
-    const n = state.players.length;
-    for (let i = 0; i < n; i++) {
-      const seat = (state.current + i) % n;
-      for (let d = 0; d < (draws[seat] ?? 0); d++) {
-        for (;;) {
-          let reshuffled: Token[] | undefined;
-          if (idx >= bag.length) {
-            if (!discard.length) break; // cannot happen: 30 tokens, the boot is the only one kept out
-            bag = shuffle(rng, discard);
-            discard = [];
-            idx = 0;
-            reshuffled = bag;
-          }
-          const token = bag[idx++];
-          out.push({ type: 'fish.drawn', seat, token, ...(reshuffled ? { bag: reshuffled } : {}) });
-          if (token === 'boot') continue; // FSH-13: draw again
-          discard.push(token);
-          break;
-        }
-      }
+    return drawFor(state, rng, state.current, draws);
+  },
+
+  // FSH-22 (official): the second settlement beside a fishing ground earns a fish token.
+  afterCommand(state, events, rng) {
+    if (!official(state) || state.phase !== 'setup' || !state.setup || state.setup.step < state.players.length) return [];
+    const { grounds } = state.board.ext!.fish as { grounds: string[] };
+    const draws: Record<number, number> = {};
+    for (const e of events) {
+      if (e.type !== 'settlementBuilt') continue;
+      if (state.board.vertices[e.vertex as string].hexes.some((h) => grounds.includes(h))) draws[e.seat as number] = 1;
     }
-    return out;
+    return drawFor(state, rng, state.current, draws);
   },
 
   victoryTarget: (state, seat, target) => (fishState(state).boot === seat ? target + 1 : target),
@@ -221,7 +260,8 @@ export const fish: RulesModule = {
     if (cmd.type === 'fish.passBoot') return ok({ type: 'fish.bootPassed', from: seat, to: c.target });
     const option = c.option as FishOption;
     const cost = fishCost(state, option);
-    const spent = (detail: Record<string, unknown> = {}): GameEvent => ({ type: 'fish.spent', seat, option, cost, detail });
+    const paid = official(state) ? payTokens(fishState(state).tokens[seat], cost) : undefined;
+    const spent = (detail: Record<string, unknown> = {}): GameEvent => ({ type: 'fish.spent', seat, option, cost, detail, ...(paid ? { paid } : {}) });
     switch (option) {
       case 'robber':
         return ok(spent(), { type: 'fish.robberSent', seat });
@@ -246,26 +286,21 @@ export const fish: RulesModule = {
   apply(s, e) {
     const x = fishState(s);
     switch (e.type) {
-      case 'fish.drawn': {
-        const seat = e.seat as number;
-        if (e.bag) {
-          x.bag = e.bag as Token[];
-          x.idx = 0;
-          x.discard = [];
-        }
-        const token = e.token as Token; // named by the event so a hidden view (face-down bag) agrees
-        x.bag[x.idx++] = token;
-        if (token === 'boot') x.boot = seat;
-        else {
-          x.fish[seat] += token;
-          x.discard.push(token);
-        }
+      case 'fish.drawn':
+        applyDraw(x, e, official(s));
         break;
-      }
       case 'fish.spent': {
         const seat = e.seat as number;
         const detail = e.detail as { resource?: string; card?: keyof GameState['devDeck'] };
-        x.fish[seat] -= e.cost as number;
+        const paid = e.paid as (1 | 2 | 3)[] | undefined;
+        if (paid) {
+          // FSH-21: pay with whole tokens; any extra fish are lost.
+          for (const t of paid) {
+            x.tokens[seat].splice(x.tokens[seat].indexOf(t), 1);
+            x.discard.push(t);
+            x.fish[seat] -= t;
+          }
+        } else x.fish[seat] -= e.cost as number;
         const p = s.players[seat];
         if (e.option === 'bank') {
           p.hand[detail.resource!]++;
@@ -312,7 +347,7 @@ export const fish: RulesModule = {
     const x = fishState(s);
     x.passed = false;
     const cap = opt<number>(s, 'fish', 'cap') || 0;
-    if (cap > 0 && e.type === 'turnEnded') x.fish[e.seat as number] = Math.min(x.fish[e.seat as number], cap);
+    if (cap > 0 && !official(s) && e.type === 'turnEnded') x.fish[e.seat as number] = Math.min(x.fish[e.seat as number], cap);
   },
 
   legal(state, seat) {
@@ -360,11 +395,48 @@ export const fish: RulesModule = {
     const x = fishState(state);
     if (x.fish.some((f) => !Number.isInteger(f) || f < 0)) return 'negative fish';
     if (x.discard.includes('boot' as never)) return 'boot in the discard pile';
-    const held = x.boot === null ? 0 : 1;
+    const held = (x.boot === null ? 0 : 1) + x.tokens.reduce((a, t) => a + t.length, 0);
     if (x.bag.length - x.idx + x.discard.length + held !== bagOf(state.rules).length) return 'fish tokens lost';
+    for (const [seat, t] of x.tokens.entries()) {
+      if (t.length > MAX_TOKENS) return `seat ${seat} holds ${t.length} fish tokens`;
+      if (official(state) && t.reduce((a, b) => a + b, 0) !== x.fish[seat]) return 'fish count and tokens disagree';
+    }
     return null;
   },
 };
+
+/**
+ * Draw tokens for each seat in `draws` (the roller first, then clockwise), simulating on a copy so reshuffles and
+ * swaps match what the reducer will do. FSH-23 (official): if the face-down supply cannot cover everyone, nobody draws.
+ */
+function drawFor(state: GameState, rng: Rng, first: number, draws: Record<number, number>): GameEvent[] {
+  const off = official(state);
+  const w = structuredClone(fishState(state));
+  const need = Object.values(draws).reduce((a, b) => a + b, 0);
+  const supply = w.idx >= w.bag.length ? w.discard.length : w.bag.length - w.idx;
+  if (off && need > supply) return [];
+  const out: GameEvent[] = [];
+  const n = state.players.length;
+  for (let i = 0; i < n; i++) {
+    const seat = (first + i) % n;
+    for (let d = 0; d < (draws[seat] ?? 0); d++) {
+      for (;;) {
+        let reshuffled: Token[] | undefined;
+        if (w.idx >= w.bag.length) {
+          if (!w.discard.length) break; // cannot happen: 30 tokens, and the ones held are at most 7 each
+          reshuffled = shuffle(rng, w.discard);
+        }
+        const token = (reshuffled ?? w.bag)[reshuffled ? 0 : w.idx];
+        const ev: GameEvent = { type: 'fish.drawn', seat, token, ...(reshuffled ? { bag: reshuffled } : {}) };
+        applyDraw(w, ev, off);
+        out.push(ev);
+        if (token === 'boot') continue; // FSH-13: draw again
+        break;
+      }
+    }
+  }
+  return out;
+}
 
 /** Why `seat` cannot do this fish command right now, or null if it is fine. */
 function problem(state: GameState, seat: number, cmd: Command): string | null {

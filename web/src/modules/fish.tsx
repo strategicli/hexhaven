@@ -61,7 +61,7 @@ function Panel({ state, me, legal, send, nameOf }: ViewProps) {
   const passes = legal.filter((c) => c.type === 'fish.passBoot');
   return (
     <div class="box" data-testid="fish-panel">
-      <p><b>🐟 Fish: {x.fish[me]}</b> <span class="small">Spend on your turn after rolling.</span></p>
+      <p><b>🐟 Fish: {x.fish[me]}</b> <span class="small">{x.tokens?.[me]?.length ? `(${x.tokens[me].length} of 7 tokens) ` : ""}Spend on your turn after rolling.</span></p>
       {OPTIONS.map(({ key, label: name }) => {
         const cmds = spends(key);
         return (

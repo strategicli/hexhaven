@@ -3,7 +3,7 @@
 // prompts (vote / break a tie / place the camel), and a small camel summary in the Cards tab.
 
 import { useState } from 'preact/hooks';
-import type { GameState, ModPending } from '../../../engine/index.ts';
+import { opt, type GameState, type ModPending } from '../../../engine/index.ts';
 import { camelLimit, camelVpCap, camelEdges, openTrails, oasisOf, type CaravanState } from '../../../engine/modules/caravan/index.ts';
 import { Icon } from '../icons.tsx';
 import { Err, ICON, useRun } from '../util.tsx';
@@ -100,11 +100,23 @@ function Prompt({ state, me, send, pending }: ViewProps & { pending: ModPending 
   const open = openTrails(state);
   const chosen = trail >= 0 && open.includes(trail) ? trail : open[0];
   const voted = Object.keys(cv(state).vote?.votes ?? {}).length;
+  // Official rules (option openVote): bids are open and go round the table one at a time.
+  const openVote = opt<boolean>(state, 'caravan', 'openVote');
+  const bidder = state.pending.find((p) => p.kind === 'caravan.vote')?.seat;
+  const bids = Object.entries(cv(state).vote?.votes ?? {}).map(([s, v]) => `${state.players[+s].name}: trail ${v.trail + 1}, ${(v.bid.grain ?? 0) + (v.bid.wool ?? 0)} card(s)`);
+  if (openVote && bidder !== me) {
+    return (
+      <div class="box" data-testid="prompt-caravan-wait">
+        <h3><Icon name="path" /> Camel vote</h3>
+        <p class="small">{bidder === undefined ? 'Waiting…' : `${state.players[bidder].name} bids next.`}{bids.length ? ` Bids so far: ${bids.join('; ')}.` : ''}</p>
+      </div>
+    );
+  }
   return (
     <div class="box" data-testid="prompt-caravan-vote">
       {style}
       <h3><Icon name="path" /> A home was built: vote for a camel trail</h3>
-      <p class="small">Bid grain and wool to push your trail. Only voters on the winning trail pay. {voted} of {state.players.length} have voted.</p>
+      <p class="small">Bid grain and wool to push your trail: each card is one vote. {openVote ? 'Everyone who bids pays, and bids are open.' : 'Only voters on the winning trail pay.'} {voted} of {state.players.length} have voted.{openVote && bids.length ? ` Bids so far: ${bids.join('; ')}.` : ''}</p>
       <div class="caravan-trails">
         {open.map((t) => <button key={t} class={t === chosen ? 'chip on' : 'chip'} data-testid={`caravan-trail-${t}`} onClick={() => setTrail(t)}><Dot i={t} />Trail {t + 1}</button>)}
       </div>

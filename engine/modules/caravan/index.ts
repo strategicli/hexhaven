@@ -11,7 +11,7 @@
 import type { RulesModule } from '../api.ts';
 import { dropPending, fail, myPending, ok, opt } from '../api.ts';
 import { hexCornerKeys } from '../../board.ts';
-import { canAfford, refreshLongestRoad as refreshLongest } from '../../rules.ts';
+import { canAfford, refreshLongestRoad as refreshLongest, seatAtTurn } from '../../rules.ts';
 import type { Board, Command, GameEvent, GameState, Hand } from '../../types.ts';
 
 export const CAMELS = 22;
@@ -34,6 +34,19 @@ export interface CaravanState {
 }
 
 const cv = (state: GameState): CaravanState => state.ext.caravan;
+/** CAR-20 (official, option openVote): bids are open and go round in turn order, one vote per card, and every bidder pays. */
+const openVote = (state: GameState): boolean => opt<boolean>(state, 'caravan', 'openVote');
+/** Who lays the camel once a trail has won: the builder, or (official) the bidder with the most votes for that trail (a tie leaves it to the builder). */
+function placer(state: GameState, trail: number): number {
+  const vote = cv(state).vote!;
+  if (!openVote(state)) return vote.builder;
+  let best = vote.builder;
+  let most = bidSize(vote.votes[vote.builder]?.trail === trail ? vote.votes[vote.builder].bid : {});
+  for (const [seat, v] of Object.entries(vote.votes)) {
+    if (v.trail === trail && bidSize(v.bid) > most) [best, most] = [+seat, bidSize(v.bid)];
+  }
+  return best;
+}
 export const oasisOf = (board: Board): string | undefined => board.ext?.caravan?.oasis;
 export const camelEdges = (state: GameState): string[] => cv(state).trails.flatMap((t) => t.edges);
 const endOf = (t: Trail) => t.path[t.path.length - 1];
@@ -91,7 +104,7 @@ function tally(state: GameState) {
 function payments(state: GameState, trail: number): Record<number, Hand> {
   const paid: Record<number, Hand> = {};
   for (const [seat, v] of Object.entries(cv(state).vote!.votes)) {
-    if (v.trail !== trail) continue;
+    if (v.trail !== trail && !openVote(state)) continue; // official: every bidder pays, whichever trail they backed
     const hand = state.players[+seat].hand;
     const pay = { grain: Math.min(v.bid.grain ?? 0, hand.grain), wool: Math.min(v.bid.wool ?? 0, hand.wool) };
     if (pay.grain + pay.wool > 0) paid[+seat] = pay;
@@ -102,12 +115,12 @@ function payments(state: GameState, trail: number): Record<number, Hand> {
 /** CAR: votes stay secret until every vote is in. Viewers see who voted, not the trail or bid (except their own). */
 function blankVotes(state: GameState, seat: number | null): GameState {
   const c = cv(state);
-  if (!c?.vote || !state.pending.some((x) => x.kind === 'caravan.vote')) return state;
+  if (!c?.vote || openVote(state) || !state.pending.some((x) => x.kind === 'caravan.vote')) return state;
   const votes = Object.fromEntries(Object.entries(c.vote.votes).map(([s, v]) => [s, +s === seat ? v : { trail: -1, bid: {} }]));
   return { ...state, ext: { ...state.ext, caravan: { ...c, vote: { ...c.vote, votes } } } };
 }
 function blankVote(e: GameEvent, state: GameState, seat: number | null): GameEvent {
-  if (e.type !== 'caravan.voted' || e.seat === seat || !state.pending.some((x) => x.kind === 'caravan.vote')) return e;
+  if (e.type !== 'caravan.voted' || e.seat === seat || openVote(state) || !state.pending.some((x) => x.kind === 'caravan.vote')) return e;
   return { ...e, trail: -1, bid: {} };
 }
 export const caravan: RulesModule = {
@@ -116,6 +129,7 @@ export const caravan: RulesModule = {
   blurb: 'Vote to stretch a camel trail. Homes beside it score more.',
   group: 'addon',
   options: {
+    openVote: { label: 'Bids are open, one at a time round the table, and every bidder pays (off: secret bids, and only voters on the winning trail pay)', default: true, legacy: false },
     camels: { label: 'Camels in the supply', default: 22, min: 3, max: 60, adv: true, lock: true, group: 'Caravans' },
     maxVp: { label: 'Most points a player can earn from camels', default: 3, min: 0, max: 20, adv: true, group: 'Caravans' },
   },
@@ -139,6 +153,7 @@ export const caravan: RulesModule = {
     const p = state.players[seat];
     if (cmd.type === 'caravan.vote') {
       if (!myPending(state, seat, 'caravan.vote') || !c.vote) return fail('There is no vote for you');
+      if (openVote(state) && state.pending.find((x) => x.kind === 'caravan.vote')?.seat !== seat) return fail('Wait for your turn to bid');
       const trail = cmd.trail as number;
       if (!openTrails(state).includes(trail)) return fail('That trail cannot grow');
       const raw = (cmd.bid ?? {}) as Hand;
@@ -181,7 +196,7 @@ export const caravan: RulesModule = {
           s.bank[r] += n;
         }
       }
-      if (camelSides(s, winner).length > 1) s.pending.push({ kind: 'caravan.place', seat: c.vote!.builder, trail: winner });
+      if (camelSides(s, winner).length > 1) s.pending.push({ kind: 'caravan.place', seat: placer(s, winner), trail: winner });
     } else if (e.type === 'caravan.camelPlaced') {
       const t = c.trails[e.trail as number];
       const edge = e.edge as string;
@@ -199,7 +214,9 @@ export const caravan: RulesModule = {
     if (!((e.type === 'settlementBuilt' && !e.free) || e.type === 'cityBuilt')) return;
     if (!openTrails(s).length) return;
     cv(s).vote = { builder: e.seat as number, votes: {}, winner: null };
-    for (const p of s.players) s.pending.push({ kind: 'caravan.vote', seat: p.seat });
+    // Official: bidding starts with the player who just built and goes round in turn order.
+    const first = openVote(s) ? (s.order ? s.order.indexOf(e.seat as number) : (e.seat as number)) : 0;
+    for (let i = 0; i < s.players.length; i++) s.pending.push({ kind: 'caravan.vote', seat: openVote(s) ? seatAtTurn(s, (first + i) % s.players.length) : s.players[i].seat });
   },
 
   afterCommand(state, events) {
@@ -231,7 +248,7 @@ export const caravan: RulesModule = {
     const out: Command[] = [];
     if (state.phase !== 'main') return out;
     const vote = myPending(state, seat, 'caravan.vote');
-    if (vote) {
+    if (vote && (!openVote(state) || state.pending.find((x) => x.kind === 'caravan.vote')?.seat === seat)) {
       const hand = state.players[seat].hand;
       // Cheapest first (always valid), then a few real bids per trail.
       const bids: Hand[] = [{ grain: 0, wool: 0 }];
