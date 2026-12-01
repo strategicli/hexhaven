@@ -193,6 +193,17 @@ export function devPlayable(state: GameState, seat: number, card: (typeof DEV_CA
   return p.dev[card] - p.devNew[card];
 }
 
+/** Seat that plays `index`th in turn order (the roll for turn order sets `state.order`). */
+export function seatAtTurn(state: { order?: number[] }, index: number): number {
+  return state.order ? state.order[index] : index;
+}
+
+/** The seat after `state.current` in turn order. */
+export function nextSeat(state: { order?: number[]; current: number; players: unknown[] }): number {
+  const i = state.order ? state.order.indexOf(state.current) : state.current;
+  return seatAtTurn(state, (i + 1) % state.players.length);
+}
+
 export function setupSeat(players: number, step: number): number {
   return step < players ? step : 2 * players - 1 - step;
 }

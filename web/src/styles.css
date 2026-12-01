@@ -81,9 +81,13 @@ input { background: #0f1d27; width: 100%; }
 .swatch { width: 14px; height: 14px; border-radius: 4px; border: 1px solid #0006; display: inline-block; flex: none; }
 
 .main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.main.locked .side, .main.locked .board-wrap { pointer-events: none; opacity: 0.75; }
-.board-wrap { flex: 0 0 auto; height: min(100vw, 46dvh); min-height: 0; display: flex; align-items: center; justify-content: center; padding: 2px; }
-.board { width: 100%; height: 100%; max-height: 100%; touch-action: manipulation; }
+.main.locked .side, .main.locked .board-wrap { pointer-events: none; }
+.main.locked .side { opacity: 0.8; }
+.board-wrap { flex: 0 0 auto; height: min(100vw, calc(46dvh - 14px)); min-height: 0; display: flex; align-items: center; justify-content: center; padding: 2px; }
+.board-box { position: relative; width: 100%; height: 100%; max-height: 100%; background: #1a5276; border-radius: var(--radius); overflow: hidden; }
+.board { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; }
+.board-ctl { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 6px; }
+.board-ctl button { min-height: 44px; min-width: 44px; padding: 0 10px; background: #0f1d27cc; font-weight: 700; }
 .side { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; background: var(--panel); border-radius: var(--radius) var(--radius) 0 0; padding: 8px; padding-bottom: max(8px, env(safe-area-inset-bottom)); gap: 8px; }
 .side > * { flex: none; }
 /* Hand and the main button never scroll away; only the tab content scrolls. */
@@ -91,13 +95,13 @@ input { background: #0f1d27; width: 100%; }
 .side-fixed { display: flex; flex-direction: column; gap: 8px; flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .side-fixed > * { flex: none; }
 /* A prompt or offer for me is open: give the board less room so it is fully visible. */
-.main.prompting .board-wrap { height: min(100vw, 32dvh); }
+.main.prompting .board-wrap { height: min(100vw, calc(32dvh - 14px)); }
 .side-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
 .side-scroll > * { flex: none; }
 .tabpanel { display: flex; flex-direction: column; gap: 8px; }
 /* Short phones: smaller board and a tighter hand so the prompt area keeps some room. */
 @media (max-height: 700px) {
-  .board-wrap { height: min(100vw, 38dvh); }
+  .board-wrap { height: min(100vw, calc(38dvh - 14px)); }
 }
 
 @media (min-width: 900px) {
@@ -213,3 +217,49 @@ input { background: #0f1d27; width: 100%; }
 .home label.check, label.check { flex-direction: row; align-items: center; gap: 10px; min-height: 44px; }
 label.check input[type='checkbox'] { width: 22px; height: 22px; flex: none; }
 label.check.sub { margin-left: 32px; min-height: 36px; }
+
+/* ---- polish: dice, turn order, confirm, shuffle, odds dots ---- */
+.token-num { paint-order: stroke; stroke: #f6ecd2; stroke-width: 3px; stroke-linejoin: round; }
+.odds { fill: #1a1a1a; stroke: #f6ecd2; stroke-width: 1.2px; pointer-events: none; }
+.odds.red { fill: #b3261e; }
+.ghost { opacity: 0.85; pointer-events: none; filter: drop-shadow(0 0 5px #fff); animation: fade 1s ease-in-out infinite; }
+.port-label { font-size: 14px; }
+
+.dice { display: inline-flex; align-items: center; }
+.dice-pair { display: inline-flex; align-items: center; gap: 6px; }
+.dice-total { color: var(--accent); font-weight: 800; margin-left: 4px; min-width: 2.4ch; }
+.die { flex: none; filter: drop-shadow(0 2px 2px #0008); }
+.die.tumble { animation: tumble 0.28s linear infinite; }
+.die.tumble:nth-child(2) { animation-direction: reverse; }
+@keyframes tumble { 0% { transform: rotate(-18deg) translateY(0); } 50% { transform: rotate(14deg) translateY(-5px); } 100% { transform: rotate(-18deg) translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .die.tumble { animation: none; } }
+.status { min-height: 52px; padding-top: 4px; padding-bottom: 4px; }
+
+.turn-order .order-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.turn-order li { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 8px; background: #0f1d27; min-height: 44px; }
+.turn-order li.now { outline: 2px solid var(--accent); }
+.turn-order .ord, .pname .ord { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #1b1b1b; font-size: 0.75rem; }
+.turn-order .roll { display: inline-flex; }
+
+.confirm-bar { background: #3a3a1a; border: 2px solid var(--accent); border-radius: var(--radius); padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.confirm-text { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.confirm-bar .actions .big { flex: 1; min-height: 60px; font-size: 1.2rem; }
+
+.preview-frame { height: min(86vw, 50dvh); max-height: 420px; }
+.preview-frame.shuffling { animation: shuffle 0.7s ease-in-out; }
+@keyframes shuffle { 0% { transform: scale(1); opacity: 1; } 25% { transform: scale(0.9) rotate(-3deg); opacity: 0.4; } 60% { transform: scale(0.95) rotate(3deg); opacity: 0.7; } 100% { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .preview-frame.shuffling { animation: none; } }
+
+/* status sits right above the board; a computer acting gets an hourglass and a soft glow in its colour */
+.board-col { display: flex; flex-direction: column; min-height: 0; flex: 0 0 auto; }
+.board-col .board-wrap { position: relative; }
+@media (min-width: 900px) {
+  .board-col { flex: 1 1 auto; }
+  .board-col .board-wrap { flex: 1 1 auto; min-height: 0; }
+}
+.hourglass { display: inline-flex; animation: flip 1.8s ease-in-out infinite; color: var(--accent); }
+@keyframes flip { 0%, 55% { transform: rotate(0); } 85%, 100% { transform: rotate(180deg); } }
+.board-wrap.acting::after { content: ''; position: absolute; inset: 2px; border-radius: var(--radius); pointer-events: none; border: 3px solid var(--who, #e8b04a); box-shadow: inset 0 0 26px var(--who, #e8b04a); opacity: 0.5; animation: glow 1.6s ease-in-out infinite; }
+@keyframes glow { 50% { opacity: 0.15; } }
+@media (prefers-reduced-motion: reduce) { .hourglass { animation: none; } .board-wrap.acting::after { animation: none; opacity: 0.35; } }
+.bar .speed { font-size: 0.8rem; min-width: 44px; white-space: nowrap; }

@@ -26,6 +26,8 @@ import {
   pieceCount,
   robberVictims,
   setupSeat,
+  seatAtTurn,
+  nextSeat,
   tradeRatio,
   victoryPoints,
 } from './rules.ts';
@@ -54,6 +56,7 @@ import {
   type BaseEvent,
   type Dice,
   type ModuleId,
+  type OrderRoll,
 } from './types.ts';
 import { activeModules, moduleById, MODULE_IDS } from './modules/index.ts';
 import type { RulesModule } from './modules/api.ts';
@@ -98,11 +101,13 @@ export function createGameEvent(opts: NewGameOptions): GameEvent {
     delete rules.modules;
     delete rules.options;
   }
-  const seed = opts.seed ?? randomSeed();
+  // Lobby shuffles fix the board through boardSeeds (an explicit seed, used by tests, wins).
+  const fixed = opts.seed === undefined ? rules.boardSeeds : undefined;
+  const seed = opts.seed ?? fixed?.[0] ?? randomSeed();
   const scenario = rules.scenario ? SCENARIOS[rules.scenario] : undefined;
   if (rules.scenario && !scenario) throw new Error('Unknown board ' + rules.scenario);
   if (scenario?.victoryPoints && asked.victoryPoints === undefined) rules.victoryPoints = scenario.victoryPoints;
-  let board = scenario ? boardFromScenario(scenario) : generateBaseBoard(seed, { balancedSixEight: rules.balancedSixEight });
+  let board = scenario ? boardFromScenario(scenario) : generateBaseBoard(seed, { balancedSixEight: rules.balancedSixEight, seeds: fixed });
   // Module boards use their own stream so the base layout for a seed never changes.
   const rng = makeRng((seed ^ 0x9e3779b9) >>> 0);
   for (const m of on) if (m.board) board = m.board(board, { rules, rng, players: opts.players.length });
@@ -176,7 +181,7 @@ function finalize(state: GameState, events: GameEvent[], rng: Rng): DecideResult
   return { ok: true, events: out };
 }
 
-const OFF_TURN = new Set(['discard', 'offerTrade', 'respondTrade', 'confirmTrade', 'cancelTrade']);
+const OFF_TURN = new Set(['rerollOrder', 'discard', 'offerTrade', 'respondTrade', 'confirmTrade', 'cancelTrade']);
 const isResource = (r: unknown) => (RESOURCES as readonly unknown[]).includes(r);
 
 /** A hand of known card kinds (resources plus module cards), whole non-negative counts; null if bad. */
@@ -212,6 +217,18 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
   // ---- setup ----
   if (state.phase === 'setup') {
     const setup = state.setup!;
+    const oroll = state.orderRoll;
+    if (cmd.type === 'rollOrder') {
+      if (!oroll || oroll.fin) return fail('Nobody needs to roll for turn order');
+      return ok({ type: 'orderRolled', seat: me, dice: [randInt(rng, 1, 6), randInt(rng, 1, 6)] });
+    }
+    if (cmd.type === 'rerollOrder') {
+      if (!oroll?.fin) return fail('The turn order is not decided yet');
+      if (!state.rules.orderReroll) return fail('The host has not allowed a re-roll');
+      if (setup.step > 0 || setup.vertex) return fail('Too late, someone has already placed a piece');
+      return ok({ type: 'orderRerolled', seat: me });
+    }
+    if (oroll && !oroll.fin) return fail('Roll for turn order first');
     if (cmd.type === 'placeSettlement') {
       if (setup.vertex) return fail('Place your road next');
       if (!legalSettlementSpots(state, me).includes(cmd.vertex)) return fail("You can't build a settlement there");
@@ -243,15 +260,23 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
     case 'roll': {
       if (state.hasRolled) return fail('Already rolled this turn');
       if (busy) return fail('Finish the current prompt first');
-      const white: [number, number] = state.forcedDice ?? [randInt(rng, 1, 6), randInt(rng, 1, 6)];
-      let dice: Dice = { white, total: white[0] + white[1] };
-      for (const m of mods(state)) if (m.dice) dice = m.dice(state, dice, rng);
-      return ok({ type: 'rolled', seat: me, dice, gains: production(state, dice.total) });
+      // Gentle start: no robber until everyone has had 2 turns, so a 7 is thrown away and rolled again (both rolls are stored).
+      const gentle = !!state.rules.gentleStart && state.turn <= 2 * n;
+      const ignored: [number, number][] = [];
+      let dice: Dice;
+      for (let k = 0; ; k++) {
+        const white: [number, number] = (k === 0 && state.forcedDice) || [randInt(rng, 1, 6), randInt(rng, 1, 6)];
+        dice = { white, total: white[0] + white[1] };
+        for (const m of mods(state)) if (m.dice) dice = m.dice(state, dice, rng);
+        if (!gentle || dice.total !== 7 || k >= 50) break;
+        ignored.push(white);
+      }
+      return ok({ type: 'rolled', seat: me, dice, gains: production(state, dice.total), ...(ignored.length ? { ignored } : {}) });
     }
     case 'endTurn': {
       const bad = needFree();
       if (bad) return fail(bad);
-      return ok({ type: 'turnEnded', seat: me, next: (state.current + 1) % n });
+      return ok({ type: 'turnEnded', seat: me, next: nextSeat(state) });
     }
 
     // ---- robber ----
@@ -437,7 +462,7 @@ function sanitizeRules(input: Partial<HouseRules>, state?: GameState): Partial<H
     out[k] = Math.min(hi, Math.max(lo, Math.round(v)));
     return true;
   };
-  const flag = (k: 'friendlyRobber' | 'balancedSixEight' | 'tradeBetweenNonCurrent') => {
+  const flag = (k: 'friendlyRobber' | 'balancedSixEight' | 'tradeBetweenNonCurrent' | 'turnOrderRoll' | 'orderReroll' | 'gentleStart') => {
     const v = input[k];
     if (v === undefined) return true;
     if (typeof v !== 'boolean') return false;
@@ -445,7 +470,7 @@ function sanitizeRules(input: Partial<HouseRules>, state?: GameState): Partial<H
     return true;
   };
   const ok = num('victoryPoints', 3, 20) && num('discardLimit', 2, 30) && num('bankRatio', 2, 6)
-    && flag('friendlyRobber') && flag('balancedSixEight') && flag('tradeBetweenNonCurrent');
+    && flag('friendlyRobber') && flag('balancedSixEight') && flag('tradeBetweenNonCurrent') && flag('turnOrderRoll') && flag('orderReroll') && flag('gentleStart');
   return ok ? out : null;
 }
 
@@ -552,6 +577,7 @@ export function apply(state: GameState | null, event: GameEvent): GameState {
       roads: {},
       seq: 1,
       setup: { step: 0, vertex: null },
+      ...(event.rules.turnOrderRoll ? { orderRoll: freshOrderRoll(event.players.length, 1) } : {}),
       pending: [],
       devPlayedThisTurn: false,
       longestRoad: null,
@@ -578,6 +604,7 @@ export function apply(state: GameState | null, event: GameEvent): GameState {
     pending: state.pending.map((x) => ({ ...x })),
     offers: state.offers.map((o) => ({ ...o, responses: { ...o.responses } })),
     setup: state.setup ? { ...state.setup } : null,
+    ...(state.orderRoll ? { orderRoll: { ...state.orderRoll, todo: [...state.orderRoll.todo], rolls: { ...state.orderRoll.rolls }, groups: state.orderRoll.groups.map((g) => [...g]), done: [...state.orderRoll.done] } } : {}),
     seq: state.seq + 1,
     // ponytail: deep-copies all module state per event; per-module copy-on-write if replay gets slow
     ext: Object.keys(state.ext).length ? structuredClone(state.ext) : {},
@@ -588,8 +615,44 @@ export function apply(state: GameState | null, event: GameEvent): GameState {
   return s;
 }
 
+function freshOrderRoll(n: number, round: number): OrderRoll {
+  const all = Array.from({ length: n }, (_, i) => i);
+  return { todo: all, rolls: {}, groups: [all], done: [], round, fin: false };
+}
+
+/** One roll for turn order. When the round is complete, sort the group by total; ties roll again. */
+function applyOrderRolled(s: GameState, seat: number, dice: [number, number]): void {
+  const r = s.orderRoll!;
+  r.rolls[seat] = dice;
+  r.todo = r.todo.filter((x) => x !== seat);
+  if (r.todo.length === 0) {
+    const total = (x: number) => r.rolls[x][0] + r.rolls[x][1];
+    const byTotal = new Map<number, number[]>();
+    for (const x of r.groups[0]) byTotal.set(total(x), [...(byTotal.get(total(x)) ?? []), x]);
+    const subs = [...byTotal].sort((a, b) => b[0] - a[0]).map(([, g]) => g);
+    r.groups = [...subs, ...r.groups.slice(1)];
+    while (r.groups.length && r.groups[0].length === 1) r.done.push(r.groups.shift()![0]);
+    if (r.groups.length) {
+      r.todo = [...r.groups[0]];
+      r.round++;
+    } else {
+      r.fin = true;
+      s.order = [...r.done];
+    }
+  }
+  s.current = r.fin ? s.order![0] : r.todo[0];
+}
+
 function baseApply(s: GameState, event: BaseEvent): void {
   switch (event.type) {
+    case 'orderRolled':
+      applyOrderRolled(s, event.seat, event.dice);
+      break;
+    case 'orderRerolled':
+      s.orderRoll = freshOrderRoll(s.players.length, s.orderRoll!.round + 1);
+      delete s.order;
+      s.current = 0;
+      break;
     case 'rolled': {
       s.dice = event.dice;
       s.hasRolled = true;
@@ -632,10 +695,10 @@ function baseApply(s: GameState, event: BaseEvent): void {
         if (s.setup.step >= 2 * n) {
           s.setup = null;
           s.phase = 'main';
-          s.current = 0;
+          s.current = seatAtTurn(s, 0);
           s.turn = 1;
         } else {
-          s.current = setupSeat(n, s.setup.step);
+          s.current = seatAtTurn(s, setupSeat(n, s.setup.step));
         }
       } else if (event.free) {
         const pr = s.pending.find((x) => x.kind === 'roadBuilding' && x.seat === event.seat);
@@ -780,6 +843,7 @@ function discardOptions(hand: Hand, count: number, kinds: string[]): Hand[] {
     const left = { ...hand };
     const cards: Hand = {};
     for (let need = count; need > 0; ) {
+      const before = need;
       for (const r of order) {
         if (need > 0 && left[r] > 0) {
           left[r]--;
@@ -787,6 +851,7 @@ function discardOptions(hand: Hand, count: number, kinds: string[]): Hand[] {
           need--;
         }
       }
+      if (need === before) break; // nothing left to take in these kinds: never spin forever
     }
     return cards;
   };
@@ -820,6 +885,7 @@ function baseLegal(state: GameState, seat: number): Command[] {
   if (seat !== state.current) return out;
 
   if (state.phase === 'setup') {
+    if (state.orderRoll && !state.orderRoll.fin) return [{ type: 'rollOrder' }];
     if (state.setup!.vertex) for (const edge of legalRoadSpots(state, seat)) out.push({ type: 'placeRoad', edge });
     else for (const vertex of legalSettlementSpots(state, seat)) out.push({ type: 'placeSettlement', vertex });
     return out;
@@ -903,13 +969,18 @@ function baseDescribe(event: BaseEvent, before: GameState | null): string {
   switch (event.type) {
     case 'gameCreated':
       return `Game started with ${event.players.map((p) => p.name).join(', ')}`;
+    case 'orderRolled':
+      return `${name(event.seat)} rolled ${event.dice[0] + event.dice[1]} for turn order`;
+    case 'orderRerolled':
+      return `${name(event.seat)} asked for a new turn-order roll`;
     case 'rolled': {
       const gains = Object.entries(event.gains)
         .map(([s, h]) => [s, handText(h)] as const)
         .filter(([, t]) => t)
         .map(([s, t]) => `${name(+s)} +${t}`);
+      const skipped = event.ignored?.length ? `${event.ignored.map((d) => `${d[0] + d[1]}`).join(', ')} (a 7: skipped), then ` : '';
       const tail = event.dice.total === 7 ? ' — robber!' : gains.length ? ` — ${gains.join('; ')}` : ' — no production';
-      return `${name(event.seat)} rolled ${event.dice.total}${tail}`;
+      return `${name(event.seat)} rolled ${skipped}${event.dice.total}${tail}`;
     }
     case 'turnEnded':
       return `${name(event.seat)} ended their turn`;
@@ -995,7 +1066,10 @@ export function sanitizeRoomRules(input: unknown): Partial<HouseRules> {
   if (!input || typeof input !== 'object') return {};
   const r = input as Partial<HouseRules>;
   const out: Partial<HouseRules> = {};
-  const { modules, scenario, options, ...base } = r;
+  const { modules, scenario, options, boardSeeds, anyoneShuffle, botSpeed, ...base } = r;
+  if (botSpeed === 'normal' || botSpeed === 'fast' || botSpeed === 'instant') out.botSpeed = botSpeed;
+  if (Array.isArray(boardSeeds) && boardSeeds.length === 3 && boardSeeds.every((n) => Number.isInteger(n))) out.boardSeeds = boardSeeds.map((n) => n >>> 0) as [number, number, number];
+  if (anyoneShuffle === true) out.anyoneShuffle = true;
   if (Object.keys(base).length) {
     const clean = sanitizeRules(base);
     if (!clean) throw new Error('Bad house rule value');

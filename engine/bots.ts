@@ -445,6 +445,7 @@ function propose(state: GameState, seat: number, level: BotLevel, rng: Rng, opts
   // ---- setup ----
   if (state.phase === 'setup') {
     if (seat !== state.current) return null;
+    if (state.orderRoll && !state.orderRoll.fin) return [{ type: 'rollOrder' }];
     const legal = legalCommands(state, seat);
     if (level === 'easy') return legal.sort(() => rng() - 0.5);
     if (!state.setup!.vertex) {

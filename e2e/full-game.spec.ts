@@ -66,6 +66,7 @@ test('one human plus three Hard bots, played through the UI to a winner', async 
     await click('tab-build');
     await click(`build-${kind}`);
     if (kind === 'devCard') {
+      await click('confirm-place');
       await page.waitForTimeout(800);
       return true;
     }
@@ -73,6 +74,7 @@ test('one human plus three Hard bots, played through the UI to a winner', async 
     await expect.poll(async () => (await snap(page)).ids.some((i) => i.startsWith(prefix)), { timeout: 5000 }).toBe(true);
     const id = (await firstId(await snap(page), prefix))!;
     await tap(id);
+    await click('confirm-place'); // houses, cities and roads wait for a Confirm
     await expect.poll(async () => (await snap(page)).ids.some((i) => i.startsWith(prefix)), { timeout: 10_000 }).toBe(false);
     return true;
   };
@@ -151,7 +153,13 @@ test('one human plus three Hard bots, played through the UI to a winner', async 
 
     try {
       const has = (p: string) => s.ids.some((i) => i.startsWith(p));
-      if (has('prompt-discard')) {
+      if (has('confirm-place')) {
+        await click('confirm-place');
+      } else if (has('order-roll')) {
+        await once('turn-order');
+        await click('order-roll');
+        await page.waitForTimeout(500);
+      } else if (has('prompt-discard')) {
                 for (let g = 0; g < 20 && !(await page.getByTestId('discard-confirm').isEnabled()); g++) {
           const cur = await snap(page);
           const r = RES.filter((x) => cur.enabled.includes(`discard-add-${x}`)).sort((a, b) => cur.hand[b] - cur.hand[a])[0];
@@ -206,7 +214,7 @@ test('one human plus three Hard bots, played through the UI to a winner', async 
         await page.waitForTimeout(300);
       }
     } catch (e) {
-      console.log('step retry:', (e as Error).message.split('\n')[0]);
+      console.log('step retry:', (e as Error).message.split('\n').slice(0, 14).join(' / '));
       await page.waitForTimeout(300);
     }
   }
@@ -216,5 +224,5 @@ test('one human plus three Hard bots, played through the UI to a winner', async 
   const title = await page.getByTestId('win-title').textContent();
   console.log(`[${info.project.name}] WINNER: ${title}`);
   info.annotations.push({ type: 'winner', description: title ?? '' });
-  for (const n of ['setup', 'trade', 'robber', 'win']) expect(taken.has(n) || n === 'win', `${n} screenshot`).toBe(true);
+  for (const n of ['setup', 'trade', 'robber', 'win', 'turn-order']) expect(taken.has(n) || n === 'win', `${n} screenshot`).toBe(true);
 });

@@ -44,12 +44,42 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
       <div class="box" data-testid="room-rules">
         <h3><Icon name="cards" /> Game rules</h3>
         <p class="small">{names.length ? names.join(', ') : 'Base game'}{rules.scenario ? ` on ${SCENARIOS[rules.scenario]?.name ?? rules.scenario}` : ''}</p>
+        <p class="small muted">{rules.turnOrderRoll === false ? 'Players take turns in seat order.' : 'Everyone rolls the dice to decide who goes first.'}</p>
       </div>
     );
   }
   return (
     <div class="box" data-testid="room-rules">
       <h3><Icon name="cards" /> Game rules</h3>
+      <fieldset class="rules-group">
+        <legend>Before the game</legend>
+        <label class="check">
+          <input type="checkbox" data-testid="rule-turnOrderRoll" checked={rules.turnOrderRoll !== false} onChange={() => save({ ...rules, turnOrderRoll: rules.turnOrderRoll === false })} />
+          <span><b>Roll for turn order</b> <span class="muted small">Everyone rolls the dice to see who goes first.</span></span>
+        </label>
+        {rules.turnOrderRoll !== false && (
+          <label class="check sub">
+            <input type="checkbox" data-testid="rule-orderReroll" checked={!!rules.orderReroll} onChange={() => save({ ...rules, orderReroll: !rules.orderReroll })} />
+            <span class="small">Let anyone ask for a new roll once the order is set (until the first piece is placed)</span>
+          </label>
+        )}
+        <label class="check">
+          <input type="checkbox" data-testid="rule-gentleStart" checked={!!rules.gentleStart} onChange={() => save({ ...rules, gentleStart: !rules.gentleStart })} />
+          <span><b>Gentle start</b> <span class="muted small">A 7 is rolled again until everyone has had 2 turns. No robber early.</span></span>
+        </label>
+        <label class="check">
+          <span class="small">Computer speed (everyone can change it for themselves)</span>
+          <select data-testid="rule-botSpeed" value={rules.botSpeed ?? 'normal'} onChange={(e) => save({ ...rules, botSpeed: e.currentTarget.value as 'normal' | 'fast' | 'instant' })}>
+            <option value="normal">Normal</option>
+            <option value="fast">Fast</option>
+            <option value="instant">Instant</option>
+          </select>
+        </label>
+        <label class="check">
+          <input type="checkbox" data-testid="rule-anyoneShuffle" checked={!!rules.anyoneShuffle} onChange={() => save({ ...rules, anyoneShuffle: !rules.anyoneShuffle })} />
+          <span class="small">Let everyone shuffle the board, not just the host</span>
+        </label>
+      </fieldset>
       {hasBots && <p class="muted small">Computer players only know the base game. Remove them to switch on extra rules.</p>}
       {GROUPS.map(({ group, title }) => (
         <fieldset key={group} class="rules-group">

@@ -72,6 +72,8 @@ const PORT_GAPS = [3, 4, 3, 3, 4, 3, 3, 4, 3];
 
 export interface BoardOptions {
   balancedSixEight?: boolean;
+  /** Separate seeds for tiles, numbers and harbors (the lobby shuffles each on its own). Absent = one stream from `seed`. */
+  seeds?: [number, number, number];
 }
 
 /** Build vertex/edge adjacency for a set of hexes. */
@@ -139,7 +141,7 @@ function placeNumbers(rng: Rng, hexes: Hex[], balanced: boolean): void {
 
 /** Standard 19-hex board for 3-4 players. */
 export function generateBaseBoard(seed: number, options: BoardOptions = {}): Board {
-  const rng = makeRng(seed);
+  let rng = makeRng(options.seeds ? options.seeds[0] : seed);
   const terrain = shuffle(rng, BASE_TERRAIN);
   const hexes: Hex[] = hexagonCoords(2).map(([q, r], i) => ({
     id: hexId(q, r),
@@ -148,7 +150,9 @@ export function generateBaseBoard(seed: number, options: BoardOptions = {}): Boa
     terrain: terrain[i],
     number: null,
   }));
+  if (options.seeds) rng = makeRng(options.seeds[1]);
   placeNumbers(rng, hexes, options.balancedSixEight ?? true);
+  if (options.seeds) rng = makeRng(options.seeds[2]);
 
   const { vertices, edges } = buildGraph(hexes);
   const coast = coastalEdges(hexes);

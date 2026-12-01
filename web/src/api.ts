@@ -32,6 +32,9 @@ export interface Family {
   person: { id: number; name: string } | null;
 }
 
+/** The room page plugs in here so every command (trades, admin, chat-free) feeds the board at once. */
+export const hooks: { afterCommand?: (room: RoomView) => void } = {};
+
 export const api = {
   family: () => call<Family>('GET', '/api/family'),
   create: (name: string, playerName: string) => call<{ code: string; token: string }>('POST', '/api/rooms', { name, playerName }),
@@ -39,7 +42,17 @@ export const api = {
     call<{ token: string; seat: number }>('POST', `/api/rooms/${code}/join`, { playerName, seat }),
   me: (code: string) => call<{ room: RoomView; me: RoomView['seats'][number] | null }>('GET', `/api/rooms/${code}`, undefined, code),
   start: (code: string) => call('POST', `/api/rooms/${code}/start`, {}, code),
-  command: (code: string, command: Command | AdminCommand) => call('POST', `/api/rooms/${code}/command`, { command }, code),
+  /**
+   * The answer comes back as soon as the move is saved (computers stay asleep); the room page then wakes
+   * them with nudge() through `hooks.afterCommand`, so their moves arrive separately and can be paced.
+   */
+  command: async (code: string, command: Command | AdminCommand) => {
+    const res = await call<{ ok: true; room: RoomView }>('POST', `/api/rooms/${code}/command`, { command, bots: false }, code);
+    hooks.afterCommand?.(res.room);
+    return res;
+  },
+  nudge: (code: string) => call<{ moves: number; room: RoomView }>('POST', `/api/rooms/${code}/bots/run`, {}, code),
+  shuffle: (code: string, what: 'tiles' | 'numbers' | 'ports' | 'all') => call('POST', `/api/rooms/${code}/shuffle`, { what }, code),
   addBot: (code: string, level: string) => call<{ seat: number; name: string }>("POST", `/api/rooms/${code}/bots`, { level }, code),
   setRules: (code: string, rules: unknown) => call<{ rules: RoomView['rules'] }>('POST', `/api/rooms/${code}/rules`, { rules }, code),
   removeBot: (code: string, seat: number) => call("DELETE", `/api/rooms/${code}/bots/${seat}`, undefined, code),

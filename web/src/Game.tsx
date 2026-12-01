@@ -21,7 +21,9 @@ import {
   type TradeOffer,
 } from '../../engine/index.ts';
 import { api, type ChatMsg, type RoomView } from './api.ts';
-import { Board, type Targets } from './Board.tsx';
+import { Board, type Ghost, type Targets } from './Board.tsx';
+import { Dice } from './Dice.tsx';
+import { TurnOrder } from './TurnOrder.tsx';
 import { Icon, type IconName } from './icons.tsx';
 import { BankTrade, Composer, emptyDraft, Offers, type Draft } from './Trade.tsx';
 import { Cost, Err, ICON, LABEL, prettyLog, RES_COLOR, tileName, useRun } from './util.tsx';
@@ -81,6 +83,14 @@ const DEV_INFO: Record<DevCard, { name: string; desc: string; icon: IconName }> 
 };
 
 type Send = (c: Command) => Promise<void>;
+const CONFIRM = new Set<string>(['placeSettlement', 'placeCity', 'placeRoad', 'buyDevCard']);
+/** What a pending build is called, and what it costs (free in setup and with Road Building). */
+function previewInfo(c: Command, state: GameState, me: number): { text: string; cost: Hand | null } {
+  const free = state.phase === 'setup' || state.pending.some((p) => p.kind === 'roadBuilding' && p.seat === me);
+  const text = c.type === 'placeSettlement' ? 'Build a house here?' : c.type === 'placeCity' ? 'Upgrade to a city here?' : c.type === 'placeRoad' ? 'Build a road here?' : 'Buy a development card?';
+  const cost = c.type === 'placeSettlement' ? COSTS.settlement : c.type === 'placeCity' ? COSTS.city : c.type === 'placeRoad' ? COSTS.road : COSTS.devCard;
+  return { text, cost: free && c.type !== 'buyDevCard' ? null : cost };
+}
 
 export interface GameProps {
   room: RoomView;
@@ -90,6 +100,8 @@ export interface GameProps {
   chat: ChatMsg[];
   /** Name of a computer whose moves are still being shown, if any. */
   thinking: string | null;
+  /** Sends my move (placements show on the board before the server answers). */
+  send: (c: Command) => Promise<void>;
   onChanged: () => Promise<void> | void;
 }
 
@@ -102,6 +114,8 @@ export function Game(props: GameProps) {
   const [run, err] = useRun();
   const [seeBoard, setSeeBoard] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** A build or purchase waiting for Confirm. */
+  const [preview, setPreview] = useState<Command | null>(null);
 
   const nameOf = (s: number) => room.seats.find((x) => x.seat === s)?.name ?? state.players[s]?.name ?? `Seat ${s + 1}`;
   const myTurn = me !== null && me === state.current;
@@ -124,6 +138,7 @@ export function Game(props: GameProps) {
     if (!myTurn || !freeToAct) setMode(null);
   }, [myTurn, freeToAct]);
   useEffect(() => setFrom(null), [mode, state.seq]);
+  useEffect(() => setPreview(null), [mode, state.seq, over]);
 
   // ---- what the board lets me tap: legal commands that name a board spot ----
   const tapCmds: Command[] = useMemo(() => {
@@ -156,9 +171,8 @@ export function Game(props: GameProps) {
     if (busy) throw new Error('One moment, still sending the last move.');
     setBusy(true);
     try {
-      await api.command(code, c);
+      await props.send(c);
       setMode(null);
-      await props.onChanged();
     } finally {
       setBusy(false);
     }
@@ -170,7 +184,10 @@ export function Game(props: GameProps) {
       const sp = spotOf(x);
       return sp?.kind === kind && sp.key === key;
     });
-    if (c) send(c);
+    if (!c) return;
+    // Houses, cities and roads wait for a Confirm; everything else goes straight away.
+    if (CONFIRM.has(c.type)) setPreview(c);
+    else send(c);
   };
   const onVertex = (v: string) => onTap('vertex', v);
   const onEdge = (e: string) => onTap('edge', e);
@@ -182,7 +199,9 @@ export function Game(props: GameProps) {
   let status: string;
   if (over) status = `${nameOf(state.winner ?? state.current)} won the game!`;
   else if (thinking) status = `${thinking} is thinking…`;
-  else if (state.phase === 'setup') {
+  else if (state.orderRoll && !state.orderRoll.fin) {
+    status = myTurn ? 'Roll the dice to see who goes first' : `${nameOf(state.current)} is rolling for turn order`;
+  } else if (state.phase === 'setup') {
     const first = state.setup!.step < state.players.length;
     const ord = first ? 'first' : 'second';
     if (myTurn) status = state.setup!.vertex ? 'Now pick a road next to your new house' : `Pick a spot for your ${ord} house`;
@@ -236,6 +255,16 @@ export function Game(props: GameProps) {
     if (last && !robberTiles.current.has(last.seq)) robberTiles.current.set(last.seq, tileName(state.board.hexes.find((h) => h.id === state.board.robber)));
   }
   // A prompt only I can answer (discard, steal, robber, free roads) replaces the Wait button and shrinks the board.
+  const ghost: Ghost | null = (() => {
+    if (!preview || me === null) return null;
+    const x = preview as Record<string, string>;
+    const kind = preview.type === 'placeSettlement' ? 'settlement' : preview.type === 'placeCity' ? 'city' : preview.type === 'placeRoad' ? 'road' : null;
+    return kind ? { kind, at: x.vertex ?? x.edge, color: state.players[me].color } : null;
+  })();
+  // A computer is acting (its moves are being replayed, or it is its turn): show it clearly.
+  const actingName = thinking ?? (!over && botName(state.current) ? nameOf(state.current) : null);
+  const acting = !!actingName;
+  const actingColor = room.seats.find((s) => s.name === actingName)?.color ?? '#e8b04a';
   const myPrompt = !over && me !== null && (!!myDiscard || promptMine || (!anyDiscard && !!top && top.seat === me));
   const tapPrompt = !over && promptMine && tapCmds.length > 0;
   const view: ViewProps | null = me !== null ? { state, me, legal, send: sendCmd, nameOf } : null;
@@ -244,23 +273,40 @@ export function Game(props: GameProps) {
 
   return (
     <>
+      <Players room={room} />
+      <div class={`main ${thinking ? 'locked' : ''} ${myPrompt || state.offers.some((o) => me !== null && (o.to.includes(me) || o.from === me)) ? 'prompting' : ''}`}>
+        <div class="board-col">
       <div class="status" data-testid="status" role="status">
-        <span>{status}</span>
+        {acting && <span class="hourglass" data-testid="thinking-icon"><Icon name="hourglass" size={22} /></span>}
+        <span class="grow">{status}</span>
         {state.dice && (
-          <span class="dice" data-testid="dice">
-            <Icon name="dice-five" size={18} /> {state.dice.white[0]} + {state.dice.white[1]} = {state.dice.total}
+          <span class="dice" data-testid="dice" aria-label={`Rolled ${state.dice.total}`}>
+            <Dice dice={state.dice.white} rollKey={`t${state.turn}:${state.dice.white}`} size={40} total={state.dice.total} />
           </span>
         )}
       </div>
-      <Players room={room} />
-      <div class={`main ${thinking ? 'locked' : ''} ${myPrompt || state.offers.some((o) => me !== null && (o.to.includes(me) || o.from === me)) ? 'prompting' : ''}`}>
-        <section class="board-wrap">
-          <Board state={state} targets={targets} onVertex={onVertex} onEdge={onEdge} onHex={onHex} />
+        <section class={`board-wrap ${acting ? 'acting' : ''}`} data-testid="board-wrap" style={acting ? { '--who': actingColor } : undefined}>
+          <Board state={state} targets={ghost ? { ...targets, vertices: targets.vertices?.filter((v) => v !== ghost.at), edges: targets.edges?.filter((e) => e !== ghost.at) } : targets} ghost={ghost} onVertex={onVertex} onEdge={onEdge} onHex={onHex} />
         </section>
+        </div>
         <aside class="side">
           {me !== null && !over && (
             <div class="side-fixed">
               {mp && view && <MyHand view={view} mods={mods} />}
+              <TurnOrder state={state} me={me} nameOf={nameOf} send={sendCmd} />
+              {preview && (
+                <div class="confirm-bar" data-testid="confirm-bar" role="group" aria-label="Confirm your build">
+                  <p class="confirm-text"><b>{previewInfo(preview, state, me).text}</b> {previewInfo(preview, state, me).cost && <Cost hand={previewInfo(preview, state, me).cost!} />}</p>
+                  <div class="actions">
+                    <button class="primary big" data-testid="confirm-place" disabled={busy} onClick={() => run(async () => { const c = preview; setPreview(null); await sendCmd(c); })}>
+                      <Icon name="check" size={24} /> Confirm
+                    </button>
+                    <button class="big" data-testid="cancel-place" onClick={() => setPreview(null)}>
+                      <Icon name="x" size={24} /> Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
               <div class="actions">
                 {state.phase === 'main' && !myPrompt && <button class="primary big" data-testid="primary-button" disabled={!primary.cmd || busy} onClick={() => primary.cmd && send(primary.cmd)}>
                   <Icon name={primary.icon} size={24} /> {primary.label}
@@ -286,7 +332,7 @@ export function Game(props: GameProps) {
           </nav>
           <div class="side-scroll">
             <div class="tabpanel" id="tabpanel" role="tabpanel" aria-labelledby={`tabbtn-${tab}`}>
-              {tab === 'build' && me !== null && <BuildSheet state={state} me={me} items={items} legal={legal} myTurn={myTurn} freeToAct={freeToAct} mode={mode} setMode={setMode} send={sendCmd} />}
+              {tab === 'build' && me !== null && <BuildSheet onPreview={setPreview} state={state} me={me} items={items} legal={legal} myTurn={myTurn} freeToAct={freeToAct} mode={mode} setMode={setMode} send={sendCmd} />}
               {tab === 'trade' && me !== null && (
                 <>
                   <BankTrade code={code} state={state} me={me} canTrade={canTrade} />
@@ -325,6 +371,7 @@ function Players({ room }: { room: RoomView }) {
         return (
           <li key={p.seat} class={p.seat === state.current && state.phase !== 'over' ? 'current' : ''} data-testid={`player-${p.seat}`} style={{ borderLeftColor: p.color }}>
             <div class="pname">
+              {state.order && <b class="ord" title="Turn order">{state.order.indexOf(p.seat) + 1}</b>}
               <span class="nm">{p.name}</span>
             </div>
             <div class="pstats">
@@ -470,7 +517,7 @@ function DiscardPicker({ count, hand, kinds, send }: { count: number; hand: Hand
 
 // ---- build sheet --------------------------------------------------------------
 
-function BuildSheet(props: { state: NonNullable<RoomView['state']>; me: number; items: BuildItem[]; legal: Command[]; myTurn: boolean; freeToAct: boolean; mode: Mode; setMode: (m: Mode) => void; send: Send }) {
+function BuildSheet(props: { onPreview: (c: Command) => void; state: NonNullable<RoomView['state']>; me: number; items: BuildItem[]; legal: Command[]; myTurn: boolean; freeToAct: boolean; mode: Mode; setMode: (m: Mode) => void; send: Send }) {
   const { state, me, legal, myTurn, freeToAct } = props;
   const [run, err] = useRun();
   const hand = state.players[me].hand;
@@ -484,7 +531,7 @@ function BuildSheet(props: { state: NonNullable<RoomView['state']>; me: number; 
           const isOn = props.mode === r.key;
           return (
             <button key={r.key} class={`build ${isOn ? 'on' : ''}`} data-testid={`build-${r.key}`} disabled={!ok}
-              onClick={() => (r.command ? run(() => props.send(r.command!)) : props.setMode(isOn ? null : r.key))}>
+              onClick={() => (r.command ? (CONFIRM.has(r.command.type) ? props.onPreview(r.command) : run(() => props.send(r.command!))) : props.setMode(isOn ? null : r.key))}>
               <Icon name={r.icon} size={26} />
               <span class="bl">{r.label}</span>
               {r.cost && <Cost hand={r.cost} />}

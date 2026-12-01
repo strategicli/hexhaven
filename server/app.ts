@@ -37,6 +37,7 @@ const MIME: Record<string, string> = {
   '.json': 'application/json',
   '.webmanifest': 'application/manifest+json',
   '.ico': 'image/x-icon',
+  '.ogg': 'audio/ogg',
 };
 
 type Handler = (req: IncomingMessage, res: ServerResponse, params: Record<string, string>, url: URL) => Promise<unknown>;
@@ -102,8 +103,8 @@ export function createApp(opts: AppOptions) {
 
   route('POST', '/api/rooms/:code/command', async (req, _res, p, url) => {
     const b = await readJson(req);
-    await rooms.command(p.code, tokenOf(req, url), b.command ?? b);
-    return { ok: true };
+    await rooms.command(p.code, tokenOf(req, url), b.command ?? b, { bots: b.bots !== false });
+    return { ok: true, room: await rooms.view(p.code) };
   });
 
   // Computer players: add (admin, before start), remove (admin, before start), wake.
@@ -123,7 +124,15 @@ export function createApp(opts: AppOptions) {
     return { rules: await rooms.setRules(p.code, tokenOf(req, url), b.rules ?? {}) };
   });
 
-  route('POST', '/api/rooms/:code/bots/run', async (req, _res, p, url) => ({ moves: await rooms.nudgeBots(p.code, tokenOf(req, url)) }));
+  route('POST', '/api/rooms/:code/bots/run', async (req, _res, p, url) => {
+    const moves = await rooms.nudgeBots(p.code, tokenOf(req, url));
+    return { moves, room: await rooms.view(p.code) };
+  });
+
+  route('POST', '/api/rooms/:code/shuffle', async (req, _res, p, url) => {
+    const b = await readJson(req);
+    return { rules: await rooms.shuffleBoard(p.code, tokenOf(req, url), b.what) };
+  });
 
   route('POST', '/api/rooms/:code/undo', async (req, _res, p, url) => {
     const b = await readJson(req);
@@ -179,7 +188,7 @@ export function createApp(opts: AppOptions) {
           const newChat = await opts.store.chatSince(room.code, lastChat);
           for (const c of newChat) send({ kind: 'chat', chat: c });
           lastChat = newChat.at(-1)?.id ?? lastChat;
-          if (fresh.log.length !== room.log.length || JSON.stringify(fresh.seats) !== JSON.stringify(room.seats) || fresh.started !== room.started) {
+          if (fresh.log.length !== room.log.length || JSON.stringify(fresh.seats) !== JSON.stringify(room.seats) || fresh.started !== room.started || JSON.stringify(fresh.rules) !== JSON.stringify(room.rules)) {
             send({ kind: 'room', room: fresh });
           }
           room = fresh;
