@@ -22,7 +22,7 @@ Full rules and builder briefs: `docs/EXPANSIONS.md`. Art list: `docs/ART_NEEDED.
 | Id | Rule sets | Branch | Status |
 |---|---|---|---|
 | A | Open Seas (`sea`) | `v2/sea` | stub only |
-| B | Keeps & Raiders (`knights`) | `v2/knights` | **built** (2026-11-30): engine (all KNT rules, 54 progress cards), UI module, 39 tests. Not done: phone/desktop screenshots, e2e. Decisions below. |
+| B | Keeps & Raiders (`knights`) | `v2/knights` | **built** (2026-11-30): engine (all KNT rules, 54 progress cards), UI module, 39 tests. Sims: `knights,eventDeck,sea` 150/150; `knights` alone hangs at game 102 on core bug 7 below (games 0-101 all won). Not done: e2e test. Decisions below. |
 | C | Fisherfolk (`fish`), Oil Wells (`oil`) | `v2/fish-oil` | stub only |
 | D | Gold River (`river`), Desert Caravans (`caravan`), Harbor Master (`harbor`) | `v2/river-caravan` | stub only |
 | E | Fortune Deck (`eventDeck`), Helping Hands (`helpers`), Consolation Prize (`consolation`), Underdog Coin (`charity`) | `v2/deck-catchup` | stub only |
@@ -101,6 +101,13 @@ From workstream B (Keeps & Raiders):
 5. **Discards on a 7 that is also an attack.** The base `rolled` reducer sets discard counts
    before the attack runs, so a wall lost in that attack does not lower that 7's hand limit.
    Rare; fine to leave.
+7. **Bug: the sim (and legal moves) can hang forever after a host hand change.** If
+   `admin.setHand` shrinks a hand below an open discard's `count`, `discardOptions` in
+   `engine/game.ts` loops forever (it needs `count` cards and never finds them). Seen in
+   `node scripts/sim.ts --games 150 --modules knights` at game 102 (seed 1): the run never ends.
+   Fix: in `admin.handSet`, lower or drop that seat's discard prompt (count = min(count, cards
+   held)), and make `discardOptions` stop when the hand runs out. Not specific to knights; it only
+   shows up more because knights games are long.
 6. **tradeRatio contract.** The api comment says "return it or a better one", but KNT-13 needs a
    worse ratio for commodities at a 3:1 harbor. Knights returns `bankRatio` (or 2 with the
    trading house) for commodities. Please update the comment, or add a way to opt a card out of
