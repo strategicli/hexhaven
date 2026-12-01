@@ -13,8 +13,9 @@ import { canPromote, knightReach, knightSpots, promotable, readyKnights, retreat
 import {
   ACTIVATE_COST, KNIGHT_COST, KNIGHTS_PER_LEVEL, knightCount, refreshLongestRoad,
   COMMODITIES, MAX_WALLS, TERRAIN_COMMODITY, TRACKS, TRACK_COMMODITY, TRACK_NAME, ABILITY_NAME, WALL_COST,
-  citiesOf, hexById, ks, metroEligible, moduleVp, type KState, type Track,
+  citiesOf, hexById, ks, metroEligible, moduleVp, wallSpots, mine, dropPrompt as drop, sample, type KState, type Track,
 } from './state.ts';
+import { answerApply, answerDecide, cardsDescribe, cardsLegal, playApply, playDecide } from './cards.ts';
 
 const DEV_COMMANDS = new Set(['buyDevCard', 'playKnight', 'playRoadBuilding', 'playYearOfPlenty', 'playMonopoly']);
 const isTrack = (t: unknown): t is Track => (TRACKS as readonly unknown[]).includes(t);
@@ -32,12 +33,6 @@ function pay(s: GameState, seat: number, cost: Hand): void {
 export function improveCost(state: GameState, seat: number, track: Track): number {
   const lvl = ks(state).levels[seat][track];
   return Math.max(0, lvl + 1 - (ks(state).turnFx.crane ? 1 : 0));
-}
-
-function wallSpots(state: GameState, seat: number): string[] {
-  const k = ks(state);
-  if (Object.values(k.walls).filter((o) => o === seat).length >= MAX_WALLS) return [];
-  return citiesOf(state, seat).filter((v) => k.walls[v] === undefined);
 }
 
 function improveOk(state: GameState, seat: number, track: Track): string | null {
@@ -88,19 +83,8 @@ function metroEvents(state: GameState): GameEvent[] {
 const LEVEL_NAME: Record<number, string> = { 1: 'basic', 2: 'strong', 3: 'mighty' };
 /** Prompts raised by the raider and gate steps of a roll (KNT-42). */
 const ROLL_STAGE = new Set(['knights.loseCity', 'knights.defenderPick', 'knights.progressDiscard', 'knights.aqueductPick']);
-const drop = (s: GameState, seat: number, kind: string) => {
-  const i = s.pending.findIndex((p) => p.kind === kind && p.seat === seat);
-  if (i >= 0) s.pending.splice(i, 1);
-};
 /** Prompts the player may end early with knights.finish. */
 const OPTIONAL = new Set(['knights.freeKnight', 'knights.freePromote']);
-const mine = (state: GameState, seat: number, kind: string) => state.pending.find((x) => x.kind === kind && x.seat === seat) as ModPending | undefined;
-
-/** Spread-out sample of at most `n` items (keeps first and last). */
-function sample<T>(xs: T[], n: number): T[] {
-  if (xs.length <= n) return xs;
-  return Array.from({ length: n }, (_, i) => xs[Math.round((i * (xs.length - 1)) / (n - 1))]);
-}
 
 /** KNT-38: ready knights next to an awake robber. */
 function chaseSpots(state: GameState, seat: number): string[] {
@@ -174,12 +158,17 @@ export const knights: RulesModule = {
     const hand = state.players[seat].hand;
     switch (c.type) {
       case 'knights.buildWall': {
-        const bad = needFree(state, seat);
-        if (bad) return fail(bad);
-        if (!canAfford(hand, WALL_COST)) return fail('A wall costs 2 brick');
+        const free = !!mine(state, seat, 'knights.engineer');
+        if (!free) {
+          const bad = needFree(state, seat);
+          if (bad) return fail(bad);
+          if (!canAfford(hand, WALL_COST)) return fail('A wall costs 2 brick');
+        }
         if (!wallSpots(state, seat).includes(c.vertex)) return fail('Walls go on your own cities, one each, up to 3');
-        return ok({ type: 'knights.wallBuilt', seat, vertex: c.vertex, free: false });
+        return ok({ type: 'knights.wallBuilt', seat, vertex: c.vertex, free });
       }
+      case 'knights.playProgress':
+        return playDecide(state, seat, c, rng);
       case 'knights.improve': {
         const bad = needFree(state, seat);
         if (bad) return fail(bad);
@@ -274,7 +263,7 @@ export const knights: RulesModule = {
         return ok({ type: 'knights.metropolisClaimed', seat, track: p.track as Track, vertex: c.vertex });
       }
     }
-    return fail('Unknown command');
+    return answerDecide(state, seat, c) ?? fail('Unknown command');
   },
 
   apply(s, e) {
@@ -284,6 +273,10 @@ export const knights: RulesModule = {
       case 'knights.wallBuilt':
         k.walls[ev.vertex] = ev.seat;
         if (!ev.free) pay(s, ev.seat, WALL_COST);
+        else drop(s, ev.seat, 'knights.engineer');
+        break;
+      case 'knights.progressPlayed':
+        playApply(s, ev);
         break;
       case 'knights.improved': {
         const t = ev.track as Track;
@@ -372,6 +365,8 @@ export const knights: RulesModule = {
       case 'knights.metropolisLost':
         k.metro[ev.track as Track] = null;
         break;
+      default:
+        answerApply(s, ev);
     }
   },
 
@@ -426,6 +421,8 @@ export const knights: RulesModule = {
       out.push({ type: 'knights.aqueductPick', resource: null });
     }
     if (p?.kind === 'knights.progressDiscard') for (const card of new Set(k.hands[seat])) out.push({ type: 'knights.progressDiscard', card });
+    if (p?.kind === 'knights.engineer') for (const vertex of wallSpots(state, seat)) out.push({ type: 'knights.buildWall', vertex });
+    out.push(...cardsLegal(state, seat));
     if (needFree(state, seat)) return out;
     const hand = state.players[seat].hand;
     if (canAfford(hand, WALL_COST)) for (const vertex of wallSpots(state, seat)) out.push({ type: 'knights.buildWall', vertex });
@@ -483,7 +480,7 @@ export const knights: RulesModule = {
       case 'knights.aqueductTaken': return ev.resource ? `${name(ev.seat)} took 1 ${ev.resource} from the aqueduct` : `${name(ev.seat)} passed on the aqueduct`;
       case 'knights.metropolisLost': return `The ${TRACK_NAME[ev.track as Track]} metropolis is up for grabs again`;
     }
-    return ev.type;
+    return cardsDescribe(ev, name) ?? ev.type;
   },
 
   // KNT-11: a city on forest, pasture or mountains makes 1 resource + 1 commodity instead of 2 resources.

@@ -1,7 +1,7 @@
 // Keeps & Raiders: state shape, constants and read-only helpers shared by the module files.
 // Rules: docs/EXPANSIONS.md "Keeps & Raiders" (rule ids KNT-*).
 
-import type { GameState, Hex } from '../../types.ts';
+import type { GameState, Hex, ModPending } from '../../types.ts';
 import { activeModules } from '../index.ts';
 import { longestRoadLength } from '../../rules.ts';
 
@@ -131,4 +131,26 @@ export function ownRouteEdges(state: GameState, seat: number): Set<string> {
   return out;
 }
 
-export const handSize = (h: Record<string, number>) => Object.values(h).reduce((a, b) => a + b, 0);
+/** KNT-15: own cities without a wall, while under the 3-wall cap. */
+export function wallSpots(state: GameState, seat: number): string[] {
+  const k = ks(state);
+  if (Object.values(k.walls).filter((o) => o === seat).length >= MAX_WALLS) return [];
+  return citiesOf(state, seat).filter((v) => k.walls[v] === undefined);
+}
+
+/** The first prompt of `kind` addressed to `seat`. */
+export const mine = (state: GameState, seat: number, kind: string) => state.pending.find((x) => x.kind === kind && x.seat === seat) as ModPending | undefined;
+
+/** Remove the first prompt of `kind` addressed to `seat` (apply time). */
+export function dropPrompt(s: GameState, seat: number, kind: string): void {
+  const i = s.pending.findIndex((p) => p.kind === kind && p.seat === seat);
+  if (i >= 0) s.pending.splice(i, 1);
+}
+
+/** Spread-out sample of at most `n` items (keeps first and last). */
+export function sample<T>(xs: T[], n: number): T[] {
+  if (xs.length <= n) return xs;
+  return Array.from({ length: n }, (_, i) => xs[Math.round((i * (xs.length - 1)) / (n - 1))]);
+}
+
+export const handSize =(h: Record<string, number>) => Object.values(h).reduce((a, b) => a + b, 0);

@@ -22,7 +22,7 @@ Full rules and builder briefs: `docs/EXPANSIONS.md`. Art list: `docs/ART_NEEDED.
 | Id | Rule sets | Branch | Status |
 |---|---|---|---|
 | A | Open Seas (`sea`) | `v2/sea` | stub only |
-| B | Keeps & Raiders (`knights`) | `v2/knights` | stub only |
+| B | Keeps & Raiders (`knights`) | `v2/knights` | **built** (2026-11-30): engine (all KNT rules, 54 progress cards), UI module, 39 tests. Not done: phone/desktop screenshots, e2e. Decisions below. |
 | C | Fisherfolk (`fish`), Oil Wells (`oil`) | `v2/fish-oil` | stub only |
 | D | Gold River (`river`), Desert Caravans (`caravan`), Harbor Master (`harbor`) | `v2/river-caravan` | stub only |
 | E | Fortune Deck (`eventDeck`), Helping Hands (`helpers`), Consolation Prize (`consolation`), Underdog Coin (`charity`) | `v2/deck-catchup` | stub only |
@@ -79,4 +79,46 @@ hooks). Re-run `npm run sim:mods` after each merge: random mixes catch interacti
 
 ## Core requests (builders write here; the lead handles them)
 
-_None yet._
+From workstream B (Keeps & Raiders):
+
+1. **Bug, also on `main`: seat 0's roads count as empty sides.** `engine/rules.ts` `legalRoadSpots`
+   uses `!state.roads[e]` (both the setup and main branches). The first player's seat number is 0,
+   so their roads look empty: they and their neighbours can "build" on top of them (the owner
+   changes, no road is added). Fix: `state.roads[e] === undefined` in both places (and the same
+   check in `server/rooms.test.ts:89`). Workaround: the knights test picks empty sides itself.
+2. **Cost hook.** Apothecary makes the next city cost 2 ore + 1 grain, but the core has no way to
+   change a base cost. Suggested hook: `cost?(state, seat, kind: BuildKind, cost: Hand): Hand`,
+   used by `placeCity`/`placeRoad`/`placeSettlement` decide + apply. Workaround now: command
+   `knights.cheapCity` emits `knights.apothecaryRebate` (bank gives back 1 ore + 1 grain) then a
+   normal `cityBuilt` (marked `ponytail:` in `engine/modules/knights/cards.ts`).
+3. **Dice in the status bar.** KNT-41 wants the second number die shown red and the event die
+   shown. `Game.tsx` only prints `white`. Suggested: render `state.dice.extra.red`/`.event` (or a
+   `WebModule.diceExtra` slot). Workaround: knights `handExtra` shows them under the hand.
+4. **Sim speed.** Keeps & Raiders games run long (13 points, raider losses), and the sim replays
+   the whole log every 40 events with a `structuredClone` of `state.ext` per event, so
+   `npm run sim:mods` went from about 20 s to about 220 s. Options: per-module copy-on-write of
+   `state.ext` (the existing `ponytail:` note in `game.ts`), or replay less often in the sim.
+5. **Discards on a 7 that is also an attack.** The base `rolled` reducer sets discard counts
+   before the attack runs, so a wall lost in that attack does not lower that 7's hand limit.
+   Rare; fine to leave.
+6. **tradeRatio contract.** The api comment says "return it or a better one", but KNT-13 needs a
+   worse ratio for commodities at a 3:1 harbor. Knights returns `bankRatio` (or 2 with the
+   trading house) for commodities. Please update the comment, or add a way to opt a card out of
+   harbors.
+
+Notes for other builders: Consolation Prize should skip a player whose aqueduct fired (KNT-22):
+`state.ext.knights.levels[seat].science >= 3 && state.ext.knights.dry.includes(seat)`. Fisherfolk's
+7-fish reward (COMB-13) can push a `knights.defenderPick` prompt for that seat: it draws one
+card from the chosen deck (export `drawCard` from `engine/modules/knights/raiders.ts` if a direct
+draw is wanted).
+
+Keeps & Raiders decisions taken where the spec was silent (confirm with Brandon):
+- A pushed-off knight (KNT-37) goes to the first free neighbouring corner automatically; the owner
+  does not choose.
+- KNT-45 city loss when all 5 settlements are on the board: the city is removed entirely (the
+  sim's piece limit forbids a 6th settlement).
+- Card plays that need a board spot (Market Stall, Inventor, Engineer, Road Inspector, free
+  knights) open a prompt answered by tapping the board. Recruit Pair / Drill Ground / Turncoat
+  free placements can be ended early with "Done".
+- Road Inspector on your own road makes you place it again elsewhere (a free road prompt).
+- Quiet Spy takes the card first, then asks for a discard if you have more than 4.

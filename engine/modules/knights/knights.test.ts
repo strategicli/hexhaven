@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  apply, createGameEvent, decide, discardLimit, legalCommands, makeRng, production, tradeRatio, victoryPoints,
+  TERRAIN_RESOURCE, apply, createGameEvent, decide, discardLimit, legalCommands, makeRng, production, tradeRatio, victoryPoints,
   type Command, type GameState, type ModuleId,
 } from '../../index.ts';
 import { ks } from './state.ts';
@@ -364,4 +364,204 @@ test('KNT-33 an opponent knight blocks roads through its corner and stops settli
   ks(s).knights[end] = { owner: 1, level: 1, active: false, fresh: false };
   assert.ok(!legalCommands(s, 0).some((c) => c.type === 'placeRoad' && beyond.includes((c as any).edge)));
   assert.match(refuse(s, 0, { type: 'placeSettlement', vertex: end }), /knight/);
+});
+
+// ---- progress cards ----
+
+/** Seat 0 holds `card`, has rolled, nothing pending. */
+function withCard(card: string, hand: Record<string, number> = {}, base = game()): GameState {
+  const s = ready(base, hand);
+  ks(s).hands[0] = [card];
+  for (const t of ['trade', 'politics', 'science'] as const) ks(s).decks[t] = ks(s).decks[t].filter((c, i, a) => c !== card || a.indexOf(c) !== i);
+  return s;
+}
+const play = (s: GameState, card: string, extra: Record<string, unknown> = {}) => run(s, 0, { type: 'knights.playProgress', card, ...extra } as Command);
+
+test('KNT-2 deck counts: 18 per track, exact card counts; Fortune Deck removes Alchemy (COMB-10)', () => {
+  const s = game();
+  for (const t of ['trade', 'politics', 'science'] as const) assert.equal(ks(s).decks[t].length, 18);
+  const count = (id: string) => Object.values(ks(s).decks).flat().filter((c) => c === id).length;
+  assert.deepEqual([count('marketStall'), count('recruitPair'), count('quietSpy'), count('printingPress'), count('alchemy')], [4, 4, 4, 1, 2]);
+  assert.equal(ks(game({ modules: ['eventDeck'] })).decks.science.length, 16);
+});
+
+test('KNT-47 Printing Press and Constitution score at once when drawn and skip the hand limit', () => {
+  let s = structuredClone(game());
+  ks(s).levels[0].politics = 5;
+  ks(s).decks.politics = ['constitution', ...ks(s).decks.politics.filter((c) => c !== 'constitution')];
+  const vp = victoryPoints(s, 0);
+  s = rollWith(s, [1, 1], 'politics');
+  assert.deepEqual(ks(s).vpCards[0], ['constitution']);
+  assert.equal(ks(s).hands[0].length, 0);
+  assert.equal(victoryPoints(s, 0), vp + 1);
+});
+
+test('KNT-50 a played card goes to the bottom of its deck', () => {
+  const s = play(withCard('harvestOrder'), 'harvestOrder', { resources: ['ore', 'brick'] });
+  assert.equal(ks(s).decks.trade.at(-1), 'harvestOrder');
+  assert.equal(ks(s).hands[0].length, 0);
+});
+
+test('KNT-55 Market Stall: merchant next to your home gives +1 VP and 2:1 on that tile', () => {
+  let s = withCard('marketStall');
+  const vp = victoryPoints(s, 0);
+  s = play(s, 'marketStall');
+  const hex = (legalCommands(s, 0)[0] as any).hex as string;
+  s = run(s, 0, { type: 'knights.placeMerchant', hex });
+  assert.equal(victoryPoints(s, 0), vp + 1);
+  const res = TERRAIN_RESOURCE[s.board.hexes.find((h) => h.id === hex)!.terrain]!;
+  assert.equal(tradeRatio(s, 0, res), 2);
+});
+
+test('Resource Sweep and Goods Sweep take 1 of the named card from each other player who has it', () => {
+  let s = withCard('resourceSweep');
+  s.players[1].hand.wool = 2;
+  s.players[2].hand.wool = 0;
+  s = play(s, 'resourceSweep', { resource: 'wool' });
+  assert.equal(s.players[0].hand.wool, 1);
+  assert.equal(s.players[1].hand.wool, 1);
+  s = withCard('goodsSweep');
+  s.players[2].hand.coin = 1;
+  s = play(s, 'goodsSweep', { resource: 'coin' });
+  assert.equal(s.players[0].hand.coin, 1);
+  refuse(withCard('goodsSweep'), 0, { type: 'knights.playProgress', card: 'goodsSweep', resource: 'ore' } as Command);
+});
+
+test('Silver Tongue takes 2 random cards from a player with more points only', () => {
+  let s = withCard('silverTongue');
+  refuse(s, 0, { type: 'knights.playProgress', card: 'silverTongue', target: 1 } as Command); // tied points
+  s.buildings[homeOf(s, 1)!] = { kind: 'city', owner: 1 };
+  s.players[1].hand.brick = 3;
+  const before = Object.values(s.players[1].hand).reduce((a, b) => a + b, 0);
+  s = play(s, 'silverTongue', { target: 1 });
+  assert.equal(Object.values(s.players[1].hand).reduce((a, b) => a + b, 0), before - 2);
+});
+
+test('Harvest Order and Commodity Order take 2 cards of your choice from the bank', () => {
+  let s = play(withCard('harvestOrder'), 'harvestOrder', { resources: ['grain', 'grain'] });
+  assert.equal(s.players[0].hand.grain, 2);
+  s = play(withCard('commodityOrder'), 'commodityOrder', { resources: ['paper', 'cloth'] });
+  assert.equal(s.players[0].hand.paper + s.players[0].hand.cloth, 2);
+});
+
+test('Road Crew builds 2 free roads', () => {
+  let s = play(withCard('roadCrew'), 'roadCrew');
+  assert.equal(s.pending[0].kind, 'roadBuilding');
+  const roads = Object.keys(s.roads).length;
+  // Pick empty sides only: the core currently lists seat 0's own roads as free (core request in HANDOFF.md).
+  const fresh = (st: GameState) => legalCommands(st, 0).find((c) => c.type === 'placeRoad' && st.roads[(c as any).edge] === undefined)!;
+  s = run(s, 0, fresh(s));
+  s = run(s, 0, fresh(s));
+  assert.equal(Object.keys(s.roads).length, roads + 2);
+  assert.equal(s.pending.length, 0);
+});
+
+test('Recruit Pair builds 2 free basic knights; Drill Ground promotes up to 2 free; Muster wakes all (no action this turn)', () => {
+  let s = withCard('recruitPair');
+  roadPath(s, 0, 4);
+  s = play(s, 'recruitPair');
+  s = run(s, 0, legalCommands(s, 0).find((c) => c.type === 'knights.buildKnight')!);
+  s = run(s, 0, legalCommands(s, 0).find((c) => c.type === 'knights.buildKnight')!);
+  assert.equal(Object.keys(ks(s).knights).length, 2);
+  assert.equal(s.pending.length, 0);
+  s = ready(s);
+  ks(s).hands[0] = ['drillGround', 'muster'];
+  s = play(s, 'drillGround');
+  s = run(s, 0, legalCommands(s, 0).find((c) => c.type === 'knights.promote')!);
+  s = run(s, 0, { type: 'knights.finish' });
+  assert.equal(Object.values(ks(s).knights).filter((k) => k.level === 2).length, 1);
+  s = play(s, 'muster');
+  assert.ok(Object.values(ks(s).knights).every((k) => k.active && k.fresh));
+});
+
+test('Road Inspector removes a road with an open end; your own may be rebuilt', () => {
+  let s = withCard('roadInspector');
+  s = play(s, 'roadInspector');
+  const pick = (owner: number) => legalCommands(s, 0).find((c) => c.type === 'knights.removeRoad' && s.roads[(c as any).edge] === owner) as any;
+  const t = run(s, 0, pick(1));
+  assert.equal(t.roads[pick(1).edge], undefined);
+  assert.equal(t.pending.length, 0);
+  assert.equal(run(s, 0, pick(0)).pending[0].kind, 'roadBuilding', 'your own road may be rebuilt');
+});
+
+test('Turncoat: a richer player removes a knight of their choice; you may place one of that level', () => {
+  let s = withCard('turncoat');
+  s.buildings[homeOf(s, 1)!] = { kind: 'city', owner: 1 };
+  roadPath(s, 0, 3);
+  ks(s).knights.x = { owner: 1, level: 2, active: true, fresh: false };
+  s = play(s, 'turncoat', { target: 1 });
+  assert.deepEqual([s.pending[0].kind, s.pending[0].seat], ['knights.removeKnight', 1]);
+  s = run(s, 1, { type: 'knights.removeKnight', vertex: 'x' });
+  assert.equal(ks(s).knights.x, undefined);
+  assert.equal(s.pending[0].kind, 'knights.freeKnight');
+  s = run(s, 0, legalCommands(s, 0).find((c) => c.type === 'knights.buildKnight')!);
+  assert.equal(Object.values(ks(s).knights).find((k) => k.owner === 0)!.level, 2);
+});
+
+test('Quiet Spy takes a random progress card from another player', () => {
+  let s = withCard('quietSpy');
+  ks(s).hands[2] = ['crane'];
+  s = play(s, 'quietSpy', { target: 2 });
+  assert.deepEqual(ks(s).hands[0], ['crane']);
+  assert.deepEqual(ks(s).hands[2], []);
+});
+
+test('Irrigation and Deep Mining pay 2 per matching tile next to your homes', () => {
+  const s0 = withCard('irrigation');
+  const homes = Object.entries(s0.buildings).filter(([, b]) => b.owner === 0).map(([v]) => v);
+  const fields = s0.board.hexes.filter((h) => h.terrain === 'fields' && homes.some((v) => s0.board.vertices[v].hexes.includes(h.id))).length;
+  if (fields) assert.equal(play(s0, 'irrigation').players[0].hand.grain, 2 * fields);
+  else refuse(s0, 0, { type: 'knights.playProgress', card: 'irrigation' } as Command);
+  const s1 = withCard('deepMining');
+  const mts = s1.board.hexes.filter((h) => h.terrain === 'mountains' && homes.some((v) => s1.board.vertices[v].hexes.includes(h.id))).length;
+  if (mts) assert.equal(play(s1, 'deepMining').players[0].hand.ore, 2 * mts);
+  else refuse(s1, 0, { type: 'knights.playProgress', card: 'deepMining' } as Command);
+});
+
+test('Alchemy is played before rolling and sets both number dice', () => {
+  let s = withCard('alchemy');
+  refuse(s, 0, { type: 'knights.playProgress', card: 'alchemy', dice: [6, 6] } as Command);
+  s.hasRolled = false;
+  s = play(s, 'alchemy', { dice: [6, 5] });
+  s = run(s, 0, { type: 'roll' });
+  assert.deepEqual(s.dice!.white, [6, 5]);
+  assert.equal(s.dice!.extra!.red, 5);
+});
+
+test('Inventor swaps two allowed number tokens', () => {
+  let s = play(withCard('inventor'), 'inventor');
+  const c = legalCommands(s, 0).find((x) => x.type === 'knights.swapNumbers') as any;
+  const num = (st: GameState, id: string) => st.board.hexes.find((h) => h.id === id)!.number;
+  const [a, b] = [num(s, c.from), num(s, c.hex)];
+  assert.ok(![2, 6, 8, 12].includes(a!) && ![2, 6, 8, 12].includes(b!));
+  s = run(s, 0, c);
+  assert.deepEqual([num(s, c.from), num(s, c.hex)], [b, a]);
+});
+
+test('Apothecary: the next city this turn costs 2 ore + 1 grain', () => {
+  let s = play(withCard('apothecary', { ore: 2, grain: 1 }), 'apothecary');
+  const v = homeOf(s, 0)!;
+  s = run(s, 0, { type: 'knights.cheapCity', vertex: v });
+  assert.equal(s.buildings[v].kind, 'city');
+  assert.equal(s.players[0].hand.ore + s.players[0].hand.grain, 0);
+  assert.equal(ks(s).turnFx.apothecary, false);
+});
+
+test('Crane: the next improvement this turn costs 1 less', () => {
+  let s = withCard('crane', { paper: 2 });
+  cityFor(s, 0);
+  ks(s).levels[0].science = 2;
+  s = play(s, 'crane');
+  s = run(s, 0, { type: 'knights.improve', track: 'science' });
+  assert.equal(s.players[0].hand.paper, 0);
+  assert.equal(ks(s).levels[0].science, 3);
+});
+
+test('Engineer builds one free city wall', () => {
+  let s = withCard('engineer');
+  const city = cityFor(s, 0);
+  s = play(s, 'engineer');
+  s = run(s, 0, { type: 'knights.buildWall', vertex: city });
+  assert.equal(ks(s).walls[city], 0);
+  assert.equal(s.pending.length, 0);
 });
