@@ -252,7 +252,7 @@ export function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
 
   return (
     <div class="room">
-      <Toasts toasts={toasts} />
+      <Toasts toasts={toasts} onDismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
       <header class="bar">
         <button class="link" onClick={onLeave} aria-label="Leave this game" data-testid="leave"><Icon name="arrow-left" /></button>
         <strong>{view.name}</strong>

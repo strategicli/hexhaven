@@ -307,8 +307,8 @@ label.check.sub { margin-left: 32px; min-height: 36px; }
 }
 
 /* ---- polish round 2 ---- */
-.toasts { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; flex-direction: column; gap: 6px; width: min(420px, calc(100vw - 16px)); pointer-events: none; }
-.toast { background: #0f1d27f2; border: 2px solid #36566d; border-radius: var(--radius); padding: 10px 14px; font-weight: 700; box-shadow: 0 4px 14px #0009; animation: toast-in 0.2s ease-out; }
+.toasts { position: fixed; top: 120px; left: 8px; z-index: 30; display: flex; flex-direction: column; gap: 6px; width: min(300px, calc(100vw - 150px)); pointer-events: none; }
+.toast { pointer-events: auto; text-align: left; font: inherit; color: inherit; min-height: 0; background: #0f1d27f2; border: 2px solid #36566d; border-radius: var(--radius); padding: 10px 14px; font-weight: 700; box-shadow: 0 4px 14px #0009; animation: toast-in 0.2s ease-out; }
 .toast.bad { border-color: var(--danger); }
 .toast.good { border-color: var(--good); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } }

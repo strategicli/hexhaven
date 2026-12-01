@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import type { GameEvent } from '../../engine/index.ts';
 import type { RoomView } from './api.ts';
 import { LABEL, tileName } from './util.tsx';
@@ -35,12 +36,18 @@ export function toastsFor(evs: (GameEvent | undefined)[], view: RoomView, me: nu
   return out;
 }
 
-export function Toasts({ toasts }: { toasts: Toast[] }) {
+/** Pop-ups sit just under the status line (over the top edge of the board), so the player names and the status stay readable. Tap one to dismiss it. */
+export function Toasts({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const status = document.querySelector('[data-testid="status"]');
+    if (ref.current && status) ref.current.style.top = `${Math.round(status.getBoundingClientRect().bottom) + 4}px`;
+  }, [toasts]);
   if (!toasts.length) return null;
   return (
-    <div class="toasts" role="status" aria-live="polite" data-testid="toasts">
+    <div class="toasts" role="status" aria-live="polite" data-testid="toasts" ref={ref}>
       {toasts.map((t) => (
-        <div key={t.id} class={`toast ${t.tone}`} data-testid="toast">{t.text}</div>
+        <button key={t.id} type="button" class={`toast ${t.tone}`} data-testid="toast" aria-label={`${t.text} (tap to dismiss)`} onClick={() => onDismiss(t.id)}>{t.text}</button>
       ))}
     </div>
   );

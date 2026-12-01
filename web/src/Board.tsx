@@ -13,10 +13,26 @@ const TEX = SIZE * 2.2;
 const HARBOR_OUT = 0.78;
 const px = (k: string) => latticeToPixel(k, SIZE);
 
+/** Where a harbor's badge sits: the edge ends, the edge midpoint, and the badge centre pushed off the coast along the edge normal. */
+function portSpot(board: GameState['board'], edge: string) {
+  const [ea, eb] = edge.split('|');
+  const [a, b] = [px(ea), px(eb)];
+  const mx = (a[0] + b[0]) / 2;
+  const my = (a[1] + b[1]) / 2;
+  // Outward = the edge's normal pointing away from the land tile that owns the edge (works on any board shape).
+  const land = board.hexes.find((h) => h.terrain !== 'sea' && hexCornerKeys(h.q, h.r).includes(ea) && hexCornerKeys(h.q, h.r).includes(eb));
+  const [cx, cy] = land ? px(hexCenter(land.q, land.r).join(',')) : [0, 0];
+  let nx = -(b[1] - a[1]);
+  let ny = b[0] - a[0];
+  if (nx * (mx - cx) + ny * (my - cy) < 0) (nx = -nx), (ny = -ny);
+  const nl = Math.hypot(nx, ny) || 1;
+  return { a, b, mx, my, lx: mx + (nx / nl) * SIZE * HARBOR_OUT, ly: my + (ny / nl) * SIZE * HARBOR_OUT };
+}
+
 /** A settlement is one small house; a city is a taller double-roofed block (one big peak, one small), so they never look alike. */
 const HOUSE: number[][] = [[-9, 10], [-9, -2], [0, -11], [9, -2], [9, 10]];
-const CITY: number[][] = [[-15, 11], [-15, -3], [-8, -14], [-1, -3], [-1, -1], [5, -8], [12, -1], [12, 11]];
-const piecePoints = (kind: string, x: number, y: number) => (kind === 'city' ? CITY : HOUSE).map(([dx, dy]) => `${x + dx * (kind === 'city' ? 1.15 : 1)},${y + dy * (kind === 'city' ? 1.15 : 1)}`).join(' ');
+const CITY: number[][] = [[-14, 11], [-14, -7], [-9, -17], [-4, -7], [-4, -1], [5, -6], [14, -1], [14, 11]]; // tall pointed tower + low gabled hall, about 1.4x the house
+const piecePoints = (kind: string, x: number, y: number) => (kind === 'city' ? CITY : HOUSE).map(([dx, dy]) => `${x + dx},${y + dy}`).join(' ');
 
 export interface Targets {
   vertices?: string[];
@@ -36,10 +52,12 @@ type View = [number, number, number, number];
 
 export function Board({ state, targets, ghost, discs = true, onVertex, onEdge, onHex }: { state: GameState; targets?: Targets; ghost?: Ghost | null; discs?: boolean; onVertex?: (v: string) => void; onEdge?: (e: string) => void; onHex?: (h: string) => void }) {
   const { board } = state;
+  // "Fit" frame: tight around the corners and the harbor badges (with their 2:1 labels), a small margin all round.
   const all = Object.keys(board.vertices).map(px);
-  const xs = all.map((p) => p[0]);
-  const ys = all.map((p) => p[1]);
-  const pad = SIZE * 1.4; // room for the harbor badges and their 2:1 labels, out at sea
+  const spots = board.ports.map((p) => portSpot(board, p.edge));
+  const xs = [...all.map((p) => p[0]), ...spots.flatMap((s) => [s.lx - 20, s.lx + 20])];
+  const ys = [...all.map((p) => p[1]), ...spots.flatMap((s) => [s.ly - 20, s.ly + 36])];
+  const pad = 6;
   const vb: View = [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) - Math.min(...xs) + 2 * pad, Math.max(...ys) - Math.min(...ys) + 2 * pad];
 
   // ---- zoom and pan: the view is a window (viewBox) onto the whole board; "Fit" shows all of it ----
@@ -185,19 +203,7 @@ export function Board({ state, targets, ghost, discs = true, onVertex, onEdge, o
       })}
       {/* Ports: the two corners you can trade from are marked with gold, and a badge offshore shows the deal. */}
       {board.ports.map((p) => {
-        const [a, b] = p.edge.split('|').map(px);
-        const mx = (a[0] + b[0]) / 2;
-        const my = (a[1] + b[1]) / 2;
-        // Outward = the edge's normal pointing away from the land tile that owns the edge (works on any board shape).
-        const [ea, eb] = p.edge.split('|');
-        const land = board.hexes.find((h) => h.terrain !== 'sea' && hexCornerKeys(h.q, h.r).includes(ea) && hexCornerKeys(h.q, h.r).includes(eb));
-        const [cx, cy] = land ? center(land.id) : [0, 0];
-        let nx = -(b[1] - a[1]);
-        let ny = b[0] - a[0];
-        if (nx * (mx - cx) + ny * (my - cy) < 0) (nx = -nx), (ny = -ny);
-        const nl = Math.hypot(nx, ny) || 1;
-        const lx = mx + (nx / nl) * SIZE * HARBOR_OUT;
-        const ly = my + (ny / nl) * SIZE * HARBOR_OUT;
+        const { a, b, mx, my, lx, ly } = portSpot(board, p.edge);
         const any = p.kind === 'any';
         return (
           <g key={p.edge} class="port" data-testid={`port-${p.kind}`}>
