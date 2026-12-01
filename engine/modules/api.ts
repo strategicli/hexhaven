@@ -13,7 +13,7 @@
 //    s.board is SHARED between states: replace it (s.board = { ...s.board, ... }) to change it.
 //  - Never call engine functions at the top level of a module file (import cycles).
 
-import type { Board, Command, DecideResult, Dice, GameEvent, GameState, Hand, HouseRules, ModuleId } from '../types.ts';
+import type { Board, Command, DecideResult, Dice, GameEvent, GameState, Hand, HouseRules, ModuleId, Pending } from '../types.ts';
 import type { Rng } from '../rng.ts';
 
 export interface ModuleOption {
@@ -22,6 +22,16 @@ export interface ModuleOption {
   default: boolean | number;
   min?: number;
   max?: number;
+}
+
+/** Optional computer-player helpers for a rule set. Return null/undefined to let the core bot decide. */
+export interface ModuleBot {
+  /** A rule-set-specific move to make now on this bot's turn (before the core bot's plan), or null. */
+  turn?(state: GameState, seat: number, level: 'easy' | 'medium' | 'hard', rng: Rng): Command | null;
+  /** Answer a pending prompt owned by this rule set (its pending.kind starts with the module id). */
+  prompt?(state: GameState, seat: number, pending: Pending, level: 'easy' | 'medium' | 'hard', rng: Rng): Command | null;
+  /** Extra value of a resource-like card for this seat (commodities, fish, oil, coins), used for trading/discarding. */
+  cardValue?(state: GameState, seat: number, card: string): number | undefined;
 }
 
 export interface RulesModule {
@@ -40,6 +50,9 @@ export interface RulesModule {
   options?: Record<string, ModuleOption>;
   /** Extra card kinds held in hands and the bank, with how many exist (e.g. { paper: 12 }). Trade, discard and steal treat them like resources. */
   cards?: Record<string, number>;
+
+  /** Computer-player helpers (engine/modules/<id>/bot.ts). */
+  bot?: ModuleBot;
 
   // ---- setup ----
   /** Called once at game creation, in module order, after the base or scenario board is made. Return the (possibly replaced) board. Put static data in board.ext[id]. Must use only `rng` for randomness. */
