@@ -37,6 +37,8 @@ import {
   seatAtTurn,
   nextSeat,
   tradeRatio,
+  tradeKinds,
+  canPay,
   victoryPoints,
 } from './rules.ts';
 import {
@@ -67,7 +69,8 @@ import {
   type OrderRoll,
 } from './types.ts';
 import { activeModules, moduleById, MODULE_IDS } from './modules/index.ts';
-import type { RulesModule } from './modules/api.ts';
+import { addCoins } from './modules/coins.ts';
+import { RULES_VERSION, optionDefault, type RulesModule } from './modules/api.ts';
 import { BASE_OPTIONS } from './modules/baseOptions.ts';
 import { boardFromScenario, SCENARIOS } from './scenarios/index.ts';
 
@@ -138,10 +141,21 @@ export function createGameEvent(opts: NewGameOptions): GameEvent {
     throw new Error(`${scenario.name} is for ${scenario.players[0]} to ${scenario.players[1]} players`);
   }
   // 5-6 players: the Special Building Phase is on unless the room switched it off; smaller games never have it.
-  if (isBig(count)) rules.specialBuild = asked.specialBuild ?? true;
-  else delete rules.specialBuild;
+  if (isBig(count)) {
+    rules.pairedPlayers = asked.pairedPlayers === true;
+    if (asked.classicHarbors56 !== true) delete rules.classicHarbors56;
+    rules.specialBuild = rules.pairedPlayers ? false : asked.specialBuild ?? true;
+    if (!rules.pairedPlayers) delete rules.pairedPlayers;
+  } else {
+    delete rules.specialBuild;
+    delete rules.pairedPlayers;
+    delete rules.classicHarbors56;
+    delete rules.sbpClassic;
+  }
+  if (asked.sbpClassic !== true) delete rules.sbpClassic;
+  rules.rv = RULES_VERSION; // new games get the official rule defaults
   if (scenario?.victoryPoints && asked.victoryPoints === undefined) rules.victoryPoints = scenario.victoryPoints;
-  let board = scenario ? boardFromScenario(scenario) : generateBaseBoard(seed, { balancedSixEight: rules.balancedSixEight, seeds: fixed, big: isBig(count) });
+  let board = scenario ? boardFromScenario(scenario) : generateBaseBoard(seed, { balancedSixEight: rules.balancedSixEight, seeds: fixed, big: isBig(count), classicHarbors: rules.classicHarbors56 });
   // Module boards use their own stream so the base layout for a seed never changes.
   const rng = makeRng((seed ^ 0x9e3779b9) >>> 0);
   for (const m of on) if (m.board) board = m.board(board, { rules, rng, players: opts.players.length });
@@ -248,10 +262,21 @@ function finalize(state: GameState, events: GameEvent[], rng: Rng): DecideResult
 
 /** Commands that build or buy (the only moves of the Special Building Phase), besides answering a prompt and passing. */
 const SBP_BUILD = new Set(['placeRoad', 'placeSettlement', 'placeCity', 'buyDevCard', 'endTurn', 'sea.buildShip', 'knights.buildKnight', 'knights.buildWall', 'river.buildBridge']);
+/** BASE-SBP2 (official): a Special Building turn may also buy city improvements and wake or promote knights. */
+const SBP_KNIGHT_UPGRADES = new Set(['knights.improve', 'knights.promote', 'knights.activate']);
+/** Trading with other players: the one thing a paired player's turn never allows. */
+const PLAYER_TRADES = new Set(['offerTrade', 'respondTrade', 'confirmTrade']);
 
-/** Special Building Phase: no trading and no cards, only building and buying (a prompt addressed to you may still be answered). */
+/**
+ * Special Building Phase (BASE-SBP1/2): no trading and no cards; building, buying, and (official) knight upgrades and
+ * city improvements. A game made before the official-rules update (no rv), or with sbpClassic, keeps build-and-buy only.
+ * Paired Players (BASE-PAIR2): the paired player may do everything except roll and trade with players.
+ * A prompt addressed to you may always be answered.
+ */
 function sbpError(state: GameState, seat: number, cmd: Command): string | null {
-  if (!state.sbp || SBP_BUILD.has(cmd.type) || state.pending.some((p) => p.seat === seat)) return null;
+  if (!state.sbp || state.pending.some((p) => p.seat === seat)) return null;
+  if (state.sbp.paired) return PLAYER_TRADES.has(cmd.type) ? 'Your paired turn has no trading with other players' : null;
+  if (SBP_BUILD.has(cmd.type) || (state.rules.rv && !state.rules.sbpClassic && SBP_KNIGHT_UPGRADES.has(cmd.type))) return null;
   return 'In the Special Building Phase you can only build or buy';
 }
 
@@ -259,9 +284,9 @@ const OFF_TURN = new Set(['rerollOrder', 'discard', 'offerTrade', 'respondTrade'
 const isResource = (r: unknown) => (RESOURCES as readonly unknown[]).includes(r);
 
 /** A hand of known card kinds (resources plus module cards), whole non-negative counts; null if bad. */
-function cleanHand(state: GameState, h: Hand | undefined): Hand | null {
+function cleanHand(state: GameState, h: Hand | undefined, trade = false): Hand | null {
   if (!h || typeof h !== 'object') return null;
-  const kinds = cardKinds(state);
+  const kinds = trade ? tradeKinds(state) : cardKinds(state);
   const out: Hand = {};
   for (const [k, n] of Object.entries(h)) {
     if (!kinds.includes(k) || !Number.isInteger(n) || n < 0) return null;
@@ -285,9 +310,14 @@ function pick<T>(rng: Rng, weights: Record<string, number>): T {
 function turnEndedEvent(state: GameState, me: number): GameEvent {
   if (state.sbp) {
     const [next, ...left] = state.sbp.left;
-    return next === undefined ? { type: 'turnEnded', seat: me, next: state.sbp.then } : { type: 'turnEnded', seat: me, next, sbp: { then: state.sbp.then, left } };
+    return next === undefined ? { type: 'turnEnded', seat: me, next: state.sbp.then } : { type: 'turnEnded', seat: me, next, sbp: { then: state.sbp.then, left, ...(state.sbp.paired ? { paired: true as const } : {}) } };
   }
   const then = nextSeat(state);
+  // Paired Players: after the turn, the player three seats on takes a paired turn (BASE-PAIR1).
+  if (state.rules.pairedPlayers && isBig(state.players.length)) {
+    const at = state.order ? state.order.indexOf(me) : me;
+    return { type: 'turnEnded', seat: me, next: seatAtTurn(state, (at + 3) % state.players.length), sbp: { then, left: [], paired: true } };
+  }
   if (!sbpOn(state)) return { type: 'turnEnded', seat: me, next: then };
   // Everyone else, in turn order starting after the player who just played.
   const n = state.players.length;
@@ -481,11 +511,11 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
     case 'offerTrade': {
       const bad = needFree();
       if (bad) return fail(bad);
-      const give = cleanHand(state, cmd.give);
-      const want = cleanHand(state, cmd.want);
+      const give = cleanHand(state, cmd.give, true);
+      const want = cleanHand(state, cmd.want, true);
       if (!give || !want || handTotal(give) === 0 || handTotal(want) === 0) return fail('A trade needs something on both sides');
       if (Object.keys(give).some((r) => want[r])) return fail("Don't trade a resource for itself");
-      if (!canAfford(p.hand, give)) return fail("You don't have those cards");
+      if (!canPay(state, me, give)) return fail("You don't have those cards");
       let to: number[];
       if (cmd.counterOf !== undefined) {
         const orig = state.offers.find((o) => o.id === cmd.counterOf);
@@ -507,7 +537,7 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
       const offer = state.offers.find((o) => o.id === cmd.offerId);
       if (!offer || !offer.to.includes(me)) return fail('No such offer');
       if (cmd.response !== 'accept' && cmd.response !== 'decline') return fail('Accept or decline');
-      if (cmd.response === 'accept' && !canAfford(p.hand, offer.want)) return fail("You can't afford that trade");
+      if (cmd.response === 'accept' && !canPay(state, me, offer.want)) return fail("You can't afford that trade");
       return ok({ type: 'tradeResponded', offerId: offer.id, seat: me, response: cmd.response });
     }
     case 'confirmTrade': {
@@ -516,8 +546,8 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
       const offer = state.offers.find((o) => o.id === cmd.offerId);
       if (!offer || offer.from !== me) return fail('No such offer of yours');
       if (offer.responses[cmd.with] !== 'accept') return fail("That player hasn't accepted");
-      if (!canAfford(p.hand, offer.give)) return fail('You no longer have those cards');
-      if (!canAfford(state.players[cmd.with].hand, offer.want)) return fail('They can no longer afford that');
+      if (!canPay(state, me, offer.give)) return fail('You no longer have those cards');
+      if (!canPay(state, cmd.with, offer.want)) return fail('They can no longer afford that');
       return ok({ type: 'tradeCompleted', offerId: offer.id, from: me, with: cmd.with, give: offer.give, want: offer.want });
     }
     case 'cancelTrade': {
@@ -555,7 +585,7 @@ function sanitizeRules(input: Partial<HouseRules>, state?: GameState): Partial<H
       if (!spec) throw new Error('Unknown rule ' + k);
       const bad = optionProblem(spec, v);
       if (bad) throw new Error(bad);
-      const was = o[k] ?? (k.startsWith('base.') ? baseOpt(state, k.slice(5)) : spec.default);
+      const was = o[k] ?? (k.startsWith('base.') ? baseOpt(state, k.slice(5)) : optionDefault(state.rules, k));
       if (was === v) continue;
       if (spec.lock) throw new Error(`"${spec.label}" can only be changed before the game starts.`);
       o[k] = v;
@@ -570,7 +600,7 @@ function sanitizeRules(input: Partial<HouseRules>, state?: GameState): Partial<H
     out[k] = Math.min(hi, Math.max(lo, Math.round(v)));
     return true;
   };
-  const flag = (k: 'friendlyRobber' | 'balancedSixEight' | 'tradeBetweenNonCurrent' | 'turnOrderRoll' | 'orderReroll' | 'gentleStart' | 'specialBuild') => {
+  const flag = (k: 'friendlyRobber' | 'balancedSixEight' | 'tradeBetweenNonCurrent' | 'turnOrderRoll' | 'orderReroll' | 'gentleStart' | 'specialBuild' | 'pairedPlayers' | 'classicHarbors56' | 'sbpClassic') => {
     const v = input[k];
     if (v === undefined) return true;
     if (typeof v !== 'boolean') return false;
@@ -578,7 +608,7 @@ function sanitizeRules(input: Partial<HouseRules>, state?: GameState): Partial<H
     return true;
   };
   const ok = num('victoryPoints', state ? 3 : 2, 30) && num('discardLimit', 2, 30) && num('bankRatio', 2, 6)
-    && flag('friendlyRobber') && flag('balancedSixEight') && flag('tradeBetweenNonCurrent') && flag('turnOrderRoll') && flag('orderReroll') && flag('gentleStart') && flag('specialBuild');
+    && flag('friendlyRobber') && flag('balancedSixEight') && flag('tradeBetweenNonCurrent') && flag('turnOrderRoll') && flag('orderReroll') && flag('gentleStart') && flag('specialBuild') && flag('pairedPlayers') && flag('classicHarbors56') && flag('sbpClassic');
   if (!ok) throw new Error('Bad house rule value');
   return out;
 }
@@ -785,7 +815,7 @@ function baseApply(s: GameState, event: BaseEvent): void {
       else for (const p of s.players) p.devNew = emptyDev();
       s.current = event.next;
       if (event.sbp) {
-        s.sbp = { then: event.sbp.then, left: [...event.sbp.left] };
+        s.sbp = { then: event.sbp.then, left: [...event.sbp.left], ...(event.sbp.paired ? { paired: true } : {}) };
         s.hasRolled = true; // a builder needs no roll
       } else {
         delete s.sbp;
@@ -899,8 +929,17 @@ function baseApply(s: GameState, event: BaseEvent): void {
       s.offers = s.offers.filter((x) => x.id !== event.offerId);
       break;
     case 'tradeCompleted':
-      move(s.players[event.from].hand, s.players[event.with].hand, event.give);
-      move(s.players[event.with].hand, s.players[event.from].hand, event.want);
+      {
+        // RIV-18: "gold" in an offer is coins, not a card.
+        const { gold: giveGold = 0, ...give } = event.give;
+        const { gold: wantGold = 0, ...want } = event.want;
+        move(s.players[event.from].hand, s.players[event.with].hand, give);
+        move(s.players[event.with].hand, s.players[event.from].hand, want);
+        if (giveGold || wantGold) {
+          addCoins(s, event.from, wantGold - giveGold);
+          addCoins(s, event.with, giveGold - wantGold);
+        }
+      }
       s.offers = s.offers.filter((x) => x.from !== event.from);
       break;
     case 'won':

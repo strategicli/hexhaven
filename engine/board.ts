@@ -77,7 +77,10 @@ const BIG_TERRAIN: Terrain[] = [
 ];
 /** 28 tokens, one per land tile: 2 and 12 twice, every other number (not 7) three times. */
 const BIG_NUMBERS = [2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 8, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 11, 12, 12];
-const BIG_PORTS: (Resource | 'any')[] = [...Array<'any'>(6).fill('any'), 'brick', 'lumber', 'wool', 'grain', 'ore'];
+/** Official 5-6 player harbors (BASE-H56): 5 any-card (3:1) and 6 single-card, wool twice. */
+const BIG_PORTS: (Resource | 'any')[] = [...Array<'any'>(5).fill('any'), 'brick', 'lumber', 'wool', 'wool', 'grain', 'ore'];
+/** Our old 5-6 player mix (option classicHarbors56): 6 any-card, 5 single-card. */
+const BIG_PORTS_CLASSIC: (Resource | 'any')[] = [...Array<'any'>(6).fill('any'), 'brick', 'lumber', 'wool', 'grain', 'ore'];
 
 /** Tiles per row of the 5-6 player board, top to bottom (3+4+5+6+5+4+3 = 30). */
 const BIG_ROWS = [3, 4, 5, 6, 5, 4, 3];
@@ -100,6 +103,8 @@ const PORT_GAPS = [3, 4, 3, 3, 4, 3, 3, 4, 3];
 export interface BoardOptions {
   /** 5-6 players: the 30-tile board (2 deserts, 28 tokens, 11 harbors). */
   big?: boolean;
+  /** 5-6 players: our old harbor mix instead of the official one. */
+  classicHarbors?: boolean;
   balancedSixEight?: boolean;
   /** Separate seeds for tiles, numbers and harbors (the lobby shuffles each on its own). Absent = one stream from `seed`. */
   seeds?: [number, number, number];
@@ -186,7 +191,7 @@ export function generateBaseBoard(seed: number, options: BoardOptions = {}): Boa
   const { vertices, edges } = buildGraph(hexes);
   const coast = coastalEdges(hexes);
   const offset = Math.floor(rng() * coast.length);
-  const kinds = shuffle(rng, options.big ? BIG_PORTS : BASE_PORTS);
+  const kinds = shuffle(rng, options.big ? (options.classicHarbors ? BIG_PORTS_CLASSIC : BIG_PORTS) : BASE_PORTS);
   const ports: Port[] = [];
   let at = offset;
   for (let i = 0; i < kinds.length; i++) {

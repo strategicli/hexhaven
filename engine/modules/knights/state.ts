@@ -79,6 +79,8 @@ export interface KState {
   merchant: { hex: string; seat: number } | null;
   /** This-turn discounts from Crane / Apothecary. */
   turnFx: { crane?: boolean; apothecary?: boolean };
+  /** Settlements that are really a pillaged city piece on its side (KNT-45): the owner upgrades these first. */
+  sideways?: string[];
   /** Seats that did not have to discard on this 7 (rechecked if the raiders take a wall). */
   sevenSafe?: number[];
   /** Alchemy: dice values for this turn's roll. */

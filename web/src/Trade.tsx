@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { cardKinds, canAfford, handTotal, tradeRatio, type GameState, type Hand, type TradeOffer } from '../../engine/index.ts';
+import { cardKinds, canPay, handTotal, held, tradeKinds, tradeRatio, type GameState, type Hand, type TradeOffer } from '../../engine/index.ts';
 import { api } from './api.ts';
 import { Icon } from './icons.tsx';
 import { Cost, Err, ResIcon, LABEL, RES_COLOR, useRun } from './util.tsx';
@@ -62,7 +62,7 @@ export function Composer(props: { code: string; state: GameState; me: number; dr
   const others = state.players.filter((p) => p.seat !== me);
   const bump = (side: 'give' | 'want', r: string, d: number) => {
     const n = Math.max(0, (draft[side][r] ?? 0) + d);
-    if (side === 'give' && n > hand[r]) return;
+    if (side === 'give' && n > held(state, me, r)) return;
     const next = { ...draft[side], [r]: n };
     if (!n) delete next[r];
     // a resource can't be on both sides
@@ -75,15 +75,15 @@ export function Composer(props: { code: string; state: GameState; me: number; dr
   // The engine lets anyone answer an offer with a counter once the dice are rolled and no step is open.
   // Only the current player can start a new offer.
   const canSend = counter ? props.freeToAct : props.canTrade || props.canOffer;
-  const ok = canSend && handTotal(draft.give) > 0 && handTotal(draft.want) > 0 && canAfford(hand, draft.give);
+  const ok = canSend && handTotal(draft.give) > 0 && handTotal(draft.want) > 0 && canPay(state, me, draft.give);
   const toggle = (seat: number) => setDraft({ ...draft, to: draft.to.includes(seat) ? draft.to.filter((s) => s !== seat) : [...draft.to, seat] });
   const row = (side: 'give' | 'want') => (
     <div class="res-row">
-      {cardKinds(state).map((r) => {
+      {tradeKinds(state).map((r) => {
         const n = draft[side][r] ?? 0;
         return (
           <div key={r} class="res-wrap">
-            <button class={`res ${n ? 'on' : ''}`} data-testid={`trade-${side}-${r}`} disabled={side === 'give' && hand[r] <= n} style={{ '--c': RES_COLOR[r] }} onClick={() => bump(side, r, 1)}>
+            <button class={`res ${n ? 'on' : ''}`} data-testid={`trade-${side}-${r}`} disabled={side === 'give' && held(state, me, r) <= n} style={{ '--c': RES_COLOR[r] }} onClick={() => bump(side, r, 1)}>
               <span class="em"><ResIcon r={r} /></span><span>{LABEL[r]}</span><b>{n || ''}</b>
             </button>
             {n > 0 && <button class="mini" aria-label={`Remove one ${LABEL[r]}`} data-testid={`trade-${side}-less-${r}`} onClick={() => bump(side, r, -1)}><Icon name="minus" size={14} /></button>}
@@ -140,7 +140,7 @@ export function Offers(props: { code: string; state: GameState; me: number; onCo
     <div class="offers" data-testid="offers">
       {forMe.map((o) => {
         const resp = o.responses[me];
-        const can = canAfford(state.players[me].hand, o.want);
+        const can = canPay(state, me, o.want);
         return (
           <div key={o.id} class="offer card-box" data-testid={`offer-${o.id}`}>
             <p><b>{nameOf(o.from)}</b> {o.counterOf !== undefined ? 'counters' : 'offers'}: you get <Cost hand={o.give} /> and give <Cost hand={o.want} /></p>

@@ -8,7 +8,7 @@ import type { RulesModule } from '../api.ts';
 import { fail, myPending, needFree, ok, opt } from '../api.ts';
 import { addCoins, coins } from '../coins.ts';
 import { hexNeighbors, hexId } from '../../board.ts';
-import { legalRoadSpots, canAfford, pieceCount, limits } from '../../rules.ts';
+import { legalRoadSpots, canAfford, pieceCount, limits, tradeRatio } from '../../rules.ts';
 import { RESOURCES, type Board, type Command, type GameEvent, type GameState, type Hand } from '../../types.ts';
 import { shuffle, type Rng } from '../../rng.ts';
 
@@ -103,7 +103,10 @@ export function richest(s: GameState): number | null {
   return max >= 1 && purse.filter((c) => c === max).length === 1 ? purse.indexOf(max) : null;
 }
 
-/** Fewest coins, not everyone equal, and (option penaltyLater, on by default) after the first full round of main turns. */
+/** RIV-18 (official): coins cost 4 identical resources (3 at a 3:1 harbor; single-card harbors never help). */
+export const coinRatio = (s: GameState, seat: number): number => tradeRatio(s, seat, 'any');
+
+/** Fewest coins, not everyone equal, and (option penaltyLater, our old rule) only after the first full round of main turns. */
 export function isPoorest(s: GameState, seat: number): boolean {
   const purse = s.players.map((p) => coins(s, p.seat));
   const [min, max] = [Math.min(...purse), Math.max(...purse)];
@@ -116,14 +119,16 @@ export const river: RulesModule = {
   blurb: 'Build along the river for gold coins. Richest player gains a point, poorest loses one.',
   group: 'addon',
   options: {
-    penaltyLater: { label: 'The poorest player only loses a point after everyone has had a turn', default: true },
+    penaltyLater: { label: 'The poorest player only loses points after everyone has had a turn (off, the official rule: right away)', default: false, legacy: true },
+    coinTrading: { label: 'Coins can be traded with players and bought from the bank with 4 matching cards, or 3 at a 3-for-1 harbor (off: coins are never traded)', default: true, legacy: false },
     "bridge.brick": { label: "Bridge: brick", default: 2, min: 0, max: 9, adv: true, group: "Gold River" },
     "bridge.lumber": { label: "Bridge: lumber", default: 1, min: 0, max: 9, adv: true, group: "Gold River" },
-    coinsPerBuild: { label: "Coins earned per build on the river", default: 1, min: 0, max: 9, adv: true, group: "Gold River" },
+    coinsPerBuild: { label: "Coins earned per settlement or city on the river", default: 1, min: 0, max: 9, adv: true, group: "Gold River" },
+    bridgeCoins: { label: "Coins earned per bridge (official 3; the old rule paid the same as a settlement)", default: 3, legacy: 1, min: 0, max: 9, adv: true, group: "Gold River" },
     buyCost: { label: "Coins to buy a resource", default: 2, min: 1, max: 9, adv: true, group: "Gold River" },
     maxBuys: { label: "Coin purchases per turn", default: 2, min: 1, max: 9, adv: true, lock: true, group: "Gold River" },
     richestVp: { label: "Points for the richest player", default: 1, min: 0, max: 9, adv: true, group: "Gold River" },
-    poorestPenalty: { label: "Points lost by the poorest player", default: 1, min: 0, max: 9, adv: true, group: "Gold River" },
+    poorestPenalty: { label: "Points lost by the poorest player (official 2; the old rule took 1)", default: 2, legacy: 1, min: 0, max: 9, adv: true, group: "Gold River" },
   },
 
   board(board, { rng }) {
@@ -163,6 +168,15 @@ export const river: RulesModule = {
       if (state.bank[cmd.resource as string] < 1) return fail('The bank is out of that resource');
       return ok({ type: 'river.bought', seat, resource: cmd.resource as string });
     }
+    if (cmd.type === 'river.buyCoin') {
+      const bad = needFree(state, seat);
+      if (bad) return fail(bad);
+      if (!opt<boolean>(state, 'river', 'coinTrading')) return fail('Coins can only be earned in this game');
+      if (!(RESOURCES as readonly unknown[]).includes(cmd.give)) return fail('Pick a resource to give');
+      const ratio = coinRatio(state, seat);
+      if (p.hand[cmd.give as string] < ratio) return fail(`You need ${ratio} ${cmd.give} for a coin`);
+      return ok({ type: 'river.coinBought', seat, give: cmd.give as string, ratio });
+    }
     return fail('Unknown Gold River command');
   },
 
@@ -175,6 +189,10 @@ export const river: RulesModule = {
       }
     } else if (e.type === 'river.coinsGained') {
       addCoins(s, seat, e.amount as number);
+    } else if (e.type === 'river.coinBought') {
+      s.players[seat].hand[e.give as string] -= e.ratio as number;
+      s.bank[e.give as string] += e.ratio as number;
+      addCoins(s, seat, 1);
     } else if (e.type === 'river.bought') {
       addCoins(s, seat, -buyCost(s));
       s.players[seat].hand[e.resource as string]++;
@@ -199,7 +217,7 @@ export const river: RulesModule = {
         : e.type === 'settlementBuilt' && corners.has(e.vertex as string) ? 'settlement'
         : e.type === 'cityBuilt' && corners.has(e.vertex as string) ? 'city'
         : null;
-      if (reason) out.push({ type: 'river.coinsGained', seat: (e as { seat: number }).seat, amount: opt<number>(state, "river", "coinsPerBuild"), reason });
+      if (reason) out.push({ type: 'river.coinsGained', seat: (e as { seat: number }).seat, amount: opt<number>(state, "river", reason === 'bridge' ? "bridgeCoins" : "coinsPerBuild"), reason });
     }
     return out;
   },
@@ -211,6 +229,10 @@ export const river: RulesModule = {
       const spots = new Set(legalRoadSpots(state, seat));
       for (const edge of riverEdges(state)) if (spots.has(edge)) out.push({ type: 'river.buildBridge', edge });
     }
+    if (opt<boolean>(state, 'river', 'coinTrading')) {
+      const ratio = coinRatio(state, seat);
+      for (const give of RESOURCES) if (state.players[seat].hand[give] >= ratio) out.push({ type: 'river.buyCoin', give });
+    }
     if (coins(state, seat) >= buyCost(state) && (state.ext.river?.bought ?? 0) < maxBuys(state)) {
       for (const resource of RESOURCES) if (state.bank[resource] > 0) out.push({ type: 'river.buy', resource });
     }
@@ -221,6 +243,7 @@ export const river: RulesModule = {
     const name = before?.players[(e as { seat: number }).seat]?.name ?? 'A player';
     if (e.type === 'river.bridgeCost') return `${name} paid for a bridge`;
     if (e.type === 'river.coinsGained') return `${name} earned ${e.amount} gold coin${e.amount === 1 ? '' : 's'} (${e.reason})`;
+    if (e.type === 'river.coinBought') return `${name} traded ${e.ratio} ${e.give} for 1 gold coin`;
     if (e.type === 'river.bought') return `${name} bought 1 ${e.resource} for coins`;
     return e.type;
   },

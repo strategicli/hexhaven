@@ -82,6 +82,14 @@ export interface HouseRules {
   boardSeeds?: [number, number, number];
   /** Lobby only: players other than the host may shuffle the board preview. */
   anyoneShuffle?: boolean;
+  /** 5-6 players: after each turn the paired player (three seats on) also builds, trades with the bank and plays a card. Replaces the Special Building Phase. */
+  pairedPlayers?: boolean;
+  /** 5-6 players: the Special Building Phase keeps our old limit (build and buy only; the official phase also allows knight upgrades and city improvements). */
+  sbpClassic?: boolean;
+  /** 5-6 players, new boards: use our old harbor mix (6 any-card, 5 single-card) instead of the official 5 and 6. */
+  classicHarbors56?: boolean;
+  /** Rules version, stamped when a game is created. Absent = created before the official-rules update (options that were never stored keep their old behavior, see `legacy` in ModuleOption). */
+  rv?: number;
   /** Rule sets switched on for this game. Fixed once the game starts. Absent = base game only. */
   modules?: ModuleId[];
   /** Fixed board from engine/scenarios (absent = random board). */
@@ -202,7 +210,7 @@ export interface GameState {
   setup: { step: number; vertex: string | null } | null;
   pending: Pending[];
   /** Special Building Phase in progress (5-6 players): `current` is the builder, `left` build after them, then `then` starts a regular turn. */
-  sbp?: { then: number; left: number[] };
+  sbp?: { then: number; left: number[]; /** Paired Players: this is the paired player's turn (may do everything but roll and trade with players). */ paired?: true };
   devPlayedThisTurn: boolean;
   longestRoad: number | null; // holder seat
   largestArmy: number | null; // holder seat
@@ -288,7 +296,7 @@ export type BaseEvent =
   /** `ignored`: earlier white-dice rolls of 7 that Gentle start threw away, in order. */
   | { type: 'rolled'; seat: number; dice: Dice; gains: Record<number, Hand>; ignored?: [number, number][] }
   /** `sbp`: the Special Building Phase this moves into or along; absent = `next` starts a regular turn. */
-  | { type: 'turnEnded'; seat: number; next: number; sbp?: { then: number; left: number[] } }
+  | { type: 'turnEnded'; seat: number; next: number; sbp?: { then: number; left: number[]; paired?: true } }
   /** `free`: setup or other no-cost placement. `gains`: second-settlement resources. */
   | { type: 'settlementBuilt'; seat: number; vertex: string; free: boolean; gains?: Hand }
   | { type: 'roadBuilt'; seat: number; edge: string; free: boolean }

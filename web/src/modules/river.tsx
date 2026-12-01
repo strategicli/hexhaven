@@ -3,7 +3,7 @@
 // and a coin badge per player.
 
 import { RESOURCES, coins, opt } from '../../../engine/index.ts';
-import { bridgeCost, buyCost, isPoorest, richest, riverEdges } from '../../../engine/modules/river/index.ts';
+import { bridgeCost, buyCost, coinRatio, isPoorest, richest, riverEdges } from '../../../engine/modules/river/index.ts';
 import { Icon } from '../icons.tsx';
 import { Err, ICON, LABEL, useRun } from '../util.tsx';
 import type { BoardLayerProps, ViewProps, WebModule } from './api.ts';
@@ -49,6 +49,18 @@ function Shop({ state, me, legal, send }: ViewProps) {
             return (
               <button key={r} class="chip" disabled={!can} data-testid={`river-buy-${r}`} onClick={() => run(() => send({ type: 'river.buy', resource: r }))}>
                 {ICON[r]} Buy {LABEL[r]}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {opt<boolean>(state, 'river', 'coinTrading') && (
+        <div class="river-buy">
+          {RESOURCES.map((r) => {
+            const can = legal.some((c) => c.type === 'river.buyCoin' && c.give === r);
+            return (
+              <button key={r} class="chip" disabled={!can} data-testid={`river-coin-${r}`} onClick={() => run(() => send({ type: 'river.buyCoin', give: r }))}>
+                {ICON[r]} {coinRatio(state, me)} {LABEL[r]} for 1 coin
               </button>
             );
           })}

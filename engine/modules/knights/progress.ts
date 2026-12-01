@@ -43,7 +43,7 @@ export const CARDS: Record<string, CardDef> = {
 };
 
 /** Every card of a track, unshuffled. KNT-10/COMB-10: Alchemy is removed when Fortune Deck is on. */
-/** With `big` (5-6 players) every card that has 3 or more copies gets one more: 21 cards a deck. */
+/** With `big` (option knights.bigDeck at 5-6 players; our old rule, not the official one) every card that has 3 or more copies gets one more: 21 cards a deck. */
 export function deckList(track: Track, noAlchemy: boolean, big = false, options?: Record<string, boolean | number>): string[] {
   const out: string[] = [];
   for (const [id, c] of Object.entries(CARDS)) {

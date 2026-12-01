@@ -117,7 +117,7 @@ function check(state: GameState, log: GameEvent[], ctx: string): void {
   if (devTotal !== DEV_CARDS.reduce((a, c) => a + deck[c], 0)) throw new Error(`${ctx}: deck is the wrong size`);
   for (const p of state.players) {
     const c = pieceCount(state, p.seat);
-    if (c.road > limits(state).road || c.settlement > limits(state).settlement || c.city > limits(state).city) {
+    if (c.road > limits(state).road || c.settlement > limits(state).settlement + ((state.ext.knights as { sideways?: string[] } | undefined)?.sideways ?? []).filter((v) => state.buildings[v]?.owner === p.seat).length || c.city > limits(state).city) {
       throw new Error(`${ctx}: piece limit broken by seat ${p.seat}`);
     }
   }

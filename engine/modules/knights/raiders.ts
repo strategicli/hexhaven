@@ -44,8 +44,11 @@ export function attackEvent(state: GameState): GameEvent {
 /** KNT-45: reduce a city (or remove it when no settlement piece is free). Pure. */
 export function loseCity(s: GameState, seat: number, v: string): void {
   if (pieceCount(s, seat).settlement >= limits(s).settlement) {
-    if (!opt(s, 'knights', 'cityRemoved')) return; // option off: no settlement piece left, so the city is spared
-    delete s.buildings[v];
+    // KNT-45 official (cityRemoved off): the city piece lies on its side and counts as a settlement; it must be upgraded before any other settlement.
+    if (!opt(s, 'knights', 'cityRemoved')) {
+      s.buildings[v] = { kind: 'settlement', owner: seat };
+      (ks(s).sideways ??= []).push(v);
+    } else delete s.buildings[v]; // option on (our old rule): the city is removed outright
   } else s.buildings[v] = { kind: 'settlement', owner: seat };
   delete ks(s).walls[v];
   refreshLongestRoad(s);

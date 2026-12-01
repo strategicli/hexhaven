@@ -5,11 +5,11 @@ import type { Command, DecideResult, GameEvent, GameState, Hand, ModPending } fr
 import { RESOURCES, TERRAIN_RESOURCE } from '../../types.ts';
 import { canAfford, costOf, discardLimit, handTotal } from '../../rules.ts';
 import { shuffle } from '../../rng.ts';
-import { fail, isOn, needFree, ok, opt, type RulesModule } from '../api.ts';
+import { fail, isOn, needFree, ok, opt, optionValue, type RulesModule } from '../api.ts';
 import { CARDS, deckList } from './progress.ts';
 import { randInt } from '../../rng.ts';
 import { FACES, anyDeck, applyAttack, checkProgressLimit, drawCard, insertPrompt, loseCity, raidable, rollEvents } from './raiders.ts';
-import { canPromote, knightReach, knightSpots, promotable, readyKnights, retreatSpots } from './pieces.ts';
+import { canPromote, connectedRetreatSpots, knightReach, knightSpots, linkedCorners, promotable, readyKnights, retreatSpots, seaKnights } from './pieces.ts';
 import {
   activateCost, knightCost, wallCost, KNIGHTS_PER_LEVEL, knightCount, refreshLongestRoad,
   COMMODITIES, MAX_WALLS, TERRAIN_COMMODITY, TRACKS, TRACK_COMMODITY, TRACK_NAME, ABILITY_NAME,
@@ -18,6 +18,8 @@ import {
 import { CHEAP_CITY, answerApply, answerDecide, cardsDescribe, cardsLegal, playApply, playDecide } from './cards.ts';
 
 const DEV_COMMANDS = new Set(['buyDevCard', 'playKnight', 'playRoadBuilding', 'playYearOfPlenty', 'playMonopoly']);
+/** KNT-45: this player's settlements that are really a pillaged city piece on its side. */
+const sidewaysOf = (state: GameState, seat: number): string[] => (ks(state).sideways ?? []).filter((v) => state.buildings[v]?.owner === seat && state.buildings[v].kind === 'settlement');
 const isTrack = (t: unknown): t is Track => (TRACKS as readonly unknown[]).includes(t);
 const isCommodity = (c: unknown) => (COMMODITIES as readonly unknown[]).includes(c);
 
@@ -90,7 +92,9 @@ const OPTIONAL = new Set(['knights.freeKnight', 'knights.freePromote']);
 function chaseSpots(state: GameState, seat: number): string[] {
   const r = state.board.robber;
   if (!ks(state).robberActive || !r) return [];
-  return readyKnights(state, seat).filter((v) => state.board.vertices[v].hexes.includes(r));
+  // KNT-38 official (seaKnights): a knight beside the pirate may chase it too (the new mover picks robber or pirate).
+  const pirate = seaKnights(state) && isOn(state, 'sea') ? (state.ext.sea as { pirate?: string }).pirate : undefined;
+  return readyKnights(state, seat).filter((v) => state.board.vertices[v].hexes.includes(r) || (pirate !== undefined && state.board.vertices[v].hexes.includes(pirate)));
 }
 
 /** Count one use of a free-placement prompt; drop it when used up or nothing more is possible (pure). */
@@ -110,10 +114,13 @@ export const knights: RulesModule = {
   blurb: 'Commodities, city upgrades, knights and raider attacks. First to 13 points.',
   group: 'expansion',
   options: {
+    seaKnights: { label: 'Knights may stand on sea corners and move along your ships (off: knights stay on land and walk only along roads)', default: true, legacy: false },
+    harborCommodities: { label: 'A 3-for-1 harbor also takes commodities (off: harbors never help commodities)', default: true, legacy: false },
+    bigDeck: { label: 'With 5-6 players, add a copy of every progress card that has 3 or more (off, the official rule: the same cards as 3-4 players)', default: false, legacy: true },
     blockShips: { label: 'Knights block other players’ ships too (not just roads)', default: true },
     sleepyRobber: { label: 'Robber and pirate stay asleep until the first raider attack', default: true },
-    autoRetreat: { label: 'A pushed-off knight moves back on its own (off: its owner picks the corner)', default: true },
-    cityRemoved: { label: 'A city lost to raiders is removed outright when all 5 settlements are on the board (off: the city is spared)', default: true },
+    autoRetreat: { label: 'A pushed-off knight steps to the first free corner beside it on its own (off, the official rule: its owner picks any free corner joined by its roads)', default: false, legacy: true },
+    cityRemoved: { label: 'A city lost to raiders is removed outright when all 5 settlements are on the board (off, the official rule: it becomes a settlement anyway)', default: false, legacy: true },
     // Advanced rules (numbers). Standard values are the defaults.
     'bank.paper': { label: 'Paper in the bank', default: 12, bigDefault: 18, min: 3, max: 99, adv: true, lock: true, group: 'Trade goods and points' },
     'bank.cloth': { label: 'Cloth in the bank', default: 12, bigDefault: 18, min: 3, max: 99, adv: true, lock: true, group: 'Trade goods and points' },
@@ -128,7 +135,7 @@ export const knights: RulesModule = {
     ...Object.fromEntries(
       Object.entries(CARDS).map(([id, c]) => [
         `deck.${id}`,
-        { label: c.name, default: c.count, ...(c.count >= 3 ? { bigDefault: c.count + 1 } : {}), min: 0, max: 9, adv: true, lock: true, group: `${TRACK_NAME[c.track]} progress cards` },
+        { label: c.name, default: c.count, min: 0, max: 9, adv: true, lock: true, group: `${TRACK_NAME[c.track]} progress cards` },
       ]),
     ),
   },
@@ -138,7 +145,7 @@ export const knights: RulesModule = {
   // KNT-2: shuffle the three progress decks at board time.
   board(board, { rules, rng, players }) {
     const noAlchemy = rules.modules?.includes('eventDeck') ?? false;
-    const deckOrder = Object.fromEntries(TRACKS.map((t) => [t, shuffle(rng, deckList(t, noAlchemy, players >= 5, rules.options))]));
+    const deckOrder = Object.fromEntries(TRACKS.map((t) => [t, shuffle(rng, deckList(t, noAlchemy, players >= 5 && optionValue(rules, 'knights.bigDeck') === true, rules.options))]));
     return { ...board, ext: { ...board.ext, knights: { deckOrder } } };
   },
 
@@ -170,6 +177,13 @@ export const knights: RulesModule = {
   guard(state, seat, cmd) {
     if (DEV_COMMANDS.has(cmd.type)) return 'There are no development cards in Keeps & Raiders';
     if (cmd.type === 'placeSettlement' && ks(state).knights[cmd.vertex]) return 'A knight stands there'; // KNT-33
+    // KNT-34 official (seaKnights): a ship can't leave if a knight would lose its link to a home of its colour.
+    if (cmd.type === 'sea.moveShip' && seaKnights(state)) {
+      const before = linkedCorners(state, seat);
+      const after = linkedCorners(state, seat, (cmd as { from?: string }).from);
+      if (Object.entries(ks(state).knights).some(([v, kn]) => kn.owner === seat && before.has(v) && !after.has(v))) return 'A knight needs that ship to stay joined to your home';
+    }
+    if (cmd.type === 'placeCity' && sidewaysOf(state, seat).length && !sidewaysOf(state, seat).includes(cmd.vertex)) return 'Upgrade the settlement that was a city first'; // KNT-45
     // KNT-42: raider and gate steps are settled before the robber moves.
     if ((cmd.type === 'moveRobber' || cmd.type === 'steal') && state.pending.some((p) => ROLL_STAGE.has(p.kind))) return 'Wait for the raider and card steps first';
     return null;
@@ -244,9 +258,10 @@ export const knights: RulesModule = {
         }
         if (!reach.displaces.includes(c.vertex)) return fail('You can only push off a weaker knight you can reach');
         const victim = k.knights[c.vertex].owner;
-        const spots = retreatSpots(state, c.vertex, victim, c.from);
-        // Option autoRetreat off: with a real choice, the pushed knight's owner picks the corner.
-        if (spots.length > 1 && !opt(state, 'knights', 'autoRetreat')) return ok({ type: 'knights.knightDisplaced', seat, from: c.from, vertex: c.vertex, victim, to: null, spots });
+        const auto = opt<boolean>(state, 'knights', 'autoRetreat');
+        const spots = (auto ? retreatSpots : connectedRetreatSpots)(state, c.vertex, victim, c.from);
+        // KNT-37 official (autoRetreat off): with a real choice, the pushed knight's owner picks the corner.
+        if (spots.length > 1 && !auto) return ok({ type: 'knights.knightDisplaced', seat, from: c.from, vertex: c.vertex, victim, to: null, spots });
         return ok({ type: 'knights.knightDisplaced', seat, from: c.from, vertex: c.vertex, victim, to: spots[0] ?? null });
       }
       case 'knights.retreat': {
@@ -416,6 +431,7 @@ export const knights: RulesModule = {
       for (const kn of Object.values(k.knights)) kn.fresh = false;
     }
     if (e.type === 'cityBuilt' && e.seat === s.current) k.turnFx.apothecary = false; // the discount is used up
+    if (e.type === 'cityBuilt' && k.sideways) k.sideways = k.sideways.filter((v) => v !== e.vertex);
     // A 7 that is also a raider attack: a wall lost in the attack lowers that 7's hand limit, so a
     // player who was safe at the roll may now have to discard (COMB-12: raiders before the 7).
     if (e.type === 'rolled') k.sevenSafe = e.dice.total === 7 ? s.players.map((p) => p.seat).filter((seat) => !s.pending.some((x) => x.kind === 'discard' && x.seat === seat)) : [];
@@ -590,7 +606,11 @@ export const knights: RulesModule = {
 
   // KNT-13/KNT-21: commodities trade 4:1 (harbors don't help), 2:1 with the trading house.
   tradeRatio(state, seat, card, best) {
-    if (isCommodity(card)) return ks(state).levels[seat].trade >= 3 ? 2 : state.rules.bankRatio;
+    // KNT-13 official (harborCommodities): a 3:1 harbor also takes commodities (2:1 harbors name a resource, so they don't).
+    if (isCommodity(card)) {
+      const base = opt<boolean>(state, 'knights', 'harborCommodities') ? best : state.rules.bankRatio;
+      return ks(state).levels[seat].trade >= 3 ? Math.min(base, 2) : base;
+    }
     const m = ks(state).merchant;
     if (m?.seat === seat && TERRAIN_RESOURCE[hexById(state, m.hex)?.terrain ?? ''] === card) return Math.min(best, 2); // KNT-55
     return best;
@@ -621,7 +641,7 @@ export const knights: RulesModule = {
       if (m && k.levels[m.seat][t] < 4) return `${t} metropolis held below level 4`;
     }
     const total = TRACKS.reduce((a, t) => a + k.decks[t].length, 0) + k.hands.flat().length + k.vpCards.flat().length;
-    const want = TRACKS.reduce((a, t) => a + deckList(t, isOn(state, "eventDeck"), state.players.length >= 5, state.rules.options).length, 0);
+    const want = TRACKS.reduce((a, t) => a + deckList(t, isOn(state, "eventDeck"), state.players.length >= 5 && opt<boolean>(state, 'knights', 'bigDeck'), state.rules.options).length, 0);
     if (total !== want) return `progress cards not conserved (${total} != ${want})`;
     void CARDS;
     for (const p of state.players) for (const lvl of [1, 2, 3]) if (knightCount(state, p.seat, lvl) > KNIGHTS_PER_LEVEL) return `seat ${p.seat} has too many level ${lvl} knights`;

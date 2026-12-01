@@ -28,6 +28,8 @@ export interface ModuleOption {
   lock?: boolean;
   /** Advanced rules: sub-heading in the panel. */
   group?: string;
+  /** Official-rules update: what games created before it do when this option was never stored (their old behavior). Absent = same as `default`. */
+  legacy?: boolean | number;
   /** Shown in the collapsed "Advanced rules" panel instead of the main lobby list. */
   adv?: boolean;
 }
@@ -137,9 +139,24 @@ export function isOn(state: { rules: HouseRules }, id: ModuleId): boolean {
 
 /** Read a module option ("id.key") with its default already applied at game creation. */
 export function opt<T extends boolean | number>(state: { rules: HouseRules }, id: ModuleId | 'base', key: string): T {
-  const k = `${id}.${key}`;
-  return (state.rules.options?.[k] ?? OPTION_DEFAULTS[k]) as T;
+  return optionValue(state.rules, `${id}.${key}`) as T;
 }
+
+/** The value of option "id.key" under `rules`: the stored value, else the default for this rules version. */
+export function optionValue(rules: HouseRules, k: string): boolean | number {
+  return rules.options?.[k] ?? optionDefault(rules, k);
+}
+
+/** What option "id.key" means when nobody set it: today's default for new games, the old behavior for games created before the official-rules update (no `rv`). */
+export function optionDefault(rules: Pick<HouseRules, 'rv'>, k: string): boolean | number {
+  return !rules.rv && k in LEGACY_DEFAULTS ? LEGACY_DEFAULTS[k] : OPTION_DEFAULTS[k];
+}
+
+/** Old behavior of options added by the official-rules update (filled by the registry from each option's `legacy`). */
+export const LEGACY_DEFAULTS: Record<string, boolean | number> = {};
+
+/** Rules version stamped on new games (HouseRules.rv). */
+export const RULES_VERSION = 1;
 
 /** Every declared option's default, filled by the registry (engine/modules/index.ts). Old saved games lack newer options: opt() falls back to these so they replay exactly. */
 export const OPTION_DEFAULTS: Record<string, boolean | number> = {};

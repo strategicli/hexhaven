@@ -10,6 +10,8 @@ import {
 } from './types.ts';
 import { activeModules, moduleById } from './modules/index.ts';
 import { baseDefault } from './modules/baseOptions.ts';
+import { isOn, opt } from './modules/api.ts';
+import { coins } from './modules/coins.ts';
 
 const mods = (state: GameState) => activeModules(state.rules);
 
@@ -37,6 +39,26 @@ export function baseCost(state: { rules: HouseRules; players: unknown[] }, kind:
 
 export function handTotal(hand: Hand): number {
   return Object.values(hand).reduce((a, b) => a + b, 0);
+}
+
+/** RIV-18 (official, option river.coinTrading): Gold River coins ("gold") can be given in player trades. */
+export function goldTrade(state: { rules: HouseRules }): boolean {
+  return isOn(state, 'river') && opt<boolean>(state, 'river', 'coinTrading');
+}
+
+/** Card kinds that can appear in a player trade: every card, plus "gold" when coins are tradeable. */
+export function tradeKinds(state: GameState): string[] {
+  return goldTrade(state) ? [...cardKinds(state), 'gold'] : cardKinds(state);
+}
+
+/** How many of `kind` (a card, or "gold") `seat` holds. */
+export function held(state: GameState, seat: number, kind: string): number {
+  return kind === 'gold' ? coins(state, seat) : state.players[seat].hand[kind] ?? 0;
+}
+
+/** Can `seat` hand over this much (cards and gold)? */
+export function canPay(state: GameState, seat: number, h: Hand): boolean {
+  return Object.entries(h).every(([k, n]) => held(state, seat, k) >= n);
 }
 
 export function canAfford(hand: Hand, cost: Hand): boolean {

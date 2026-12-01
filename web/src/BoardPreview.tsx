@@ -18,7 +18,7 @@ const BUTTONS = [
 export function BoardPreview({ room, code, isAdmin, onChanged }: { room: RoomView; code: string; isAdmin: boolean; onChanged?: () => Promise<void> | void }) {
   const [run, err] = useRun();
   const seeds = room.rules.boardSeeds;
-  const key = JSON.stringify([seeds, room.rules.modules, room.rules.scenario, room.rules.balancedSixEight, Math.max(3, room.seats.length)]);
+  const key = JSON.stringify([seeds, room.rules.modules, room.rules.scenario, room.rules.balancedSixEight, room.rules.classicHarbors56, Math.max(3, room.seats.length)]);
   const state = useMemo<GameState | null>(() => {
     if (!seeds && !room.rules.scenario) return null;
     try {
