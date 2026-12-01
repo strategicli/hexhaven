@@ -606,13 +606,23 @@ export function apply(state: GameState | null, event: GameEvent): GameState {
     setup: state.setup ? { ...state.setup } : null,
     ...(state.orderRoll ? { orderRoll: { ...state.orderRoll, todo: [...state.orderRoll.todo], rolls: { ...state.orderRoll.rolls }, groups: state.orderRoll.groups.map((g) => [...g]), done: [...state.orderRoll.done] } } : {}),
     seq: state.seq + 1,
-    // ponytail: deep-copies all module state per event; per-module copy-on-write if replay gets slow
-    ext: Object.keys(state.ext).length ? structuredClone(state.ext) : {},
+    // ponytail: deep-copies all module state per event (plain-JSON copy, ~5x faster than
+    // structuredClone); per-module copy-on-write if long replays get slow again
+    ext: Object.keys(state.ext).length ? copyPlain(state.ext) : {},
   };
   if (event.type.includes('.') && !event.type.startsWith('admin.')) ownerOf(s, event.type)?.apply?.(s, event);
   else baseApply(s, event as BaseEvent);
   for (const m of mods(s)) m.after?.(s, event);
   return s;
+}
+
+/** Deep copy of plain JSON data (module state holds only objects, arrays and primitives). */
+function copyPlain<T>(v: T): T {
+  if (v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map(copyPlain) as T;
+  const out: Record<string, unknown> = {};
+  for (const k in v) out[k] = copyPlain((v as Record<string, unknown>)[k]);
+  return out as T;
 }
 
 function freshOrderRoll(n: number, round: number): OrderRoll {

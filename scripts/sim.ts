@@ -67,6 +67,7 @@ const stats: Record<string, number> = {};
 const bump = (k: string) => (stats[k] = (stats[k] ?? 0) + 1);
 
 function check(state: GameState, log: GameEvent[], ctx: string): void {
+  if (state.seq !== log.length) throw new Error(`${ctx}: seq ${state.seq} != log ${log.length}`);
   const totals = cardTotals(state.rules);
   for (const r of cardKinds(state)) {
     const held = state.players.reduce((a, p) => a + p.hand[r], 0);
@@ -93,6 +94,8 @@ function check(state: GameState, log: GameEvent[], ctx: string): void {
       throw new Error(`${ctx}: piece limit broken by seat ${p.seat}`);
     }
   }
+  // The trail search is the costliest check: run it when routes may have changed, and now and then.
+  if (!/Built|Moved|Removed|Lost|Placed|Displaced|undo|handSet/.test(ctx) && log.length % 16 !== 0) return checkEnd(state, ctx);
   const lens = state.players.map((p) => longestRoadLength(state, p.seat));
   const maxLen = Math.max(...lens);
   if (state.longestRoad !== null && (lens[state.longestRoad] < 5 || lens[state.longestRoad] < maxLen)) throw new Error(`${ctx}: bad longest road holder`);
@@ -101,9 +104,12 @@ function check(state: GameState, log: GameEvent[], ctx: string): void {
   const maxK = Math.max(...knights);
   if (state.largestArmy !== null && (knights[state.largestArmy] < 3 || knights[state.largestArmy] < maxK)) throw new Error(`${ctx}: bad largest army holder`);
   if (state.largestArmy === null && maxK >= 3) throw new Error(`${ctx}: largest army unclaimed`);
+  checkEnd(state, ctx);
+}
+
+function checkEnd(state: GameState, ctx: string): void {
   if (state.order && [...state.order].sort().join() !== state.players.map((p) => p.seat).join()) throw new Error(`${ctx}: bad turn order`);
   if (state.current < 0 || state.current >= state.players.length) throw new Error(`${ctx}: bad current seat`);
-  if (state.seq !== log.length) throw new Error(`${ctx}: seq ${state.seq} != log ${log.length}`);
   if (state.phase === 'over') {
     if (state.winner === null || state.winner === undefined) throw new Error(`${ctx}: over without a winner`);
     if (victoryPoints(state, state.winner, { includeHidden: true }) < victoryTarget(state, state.winner)) throw new Error(`${ctx}: winner has too few VP`);
@@ -201,6 +207,11 @@ for (let g = 0; g < games; g++) {
   for (const m of modules) bump(`mod:${m}`);
   let log: GameEvent[] = [createGameEvent({ players: Array.from({ length: players }, (_, i) => ({ name: `P${i}` })), seed: g, rules })];
   let state = apply(null, log[0]);
+  // States are immutable (apply copies), so keep one every 32 events: undo restarts from the
+  // nearest one instead of replaying the whole log. A full replay(log) still runs at 40, 80,
+  // 160, ... events (doubling, so long games stay linear) and at the end of every game.
+  const checkpoints = new Map<number, GameState>([[1, state]]);
+  let nextReplay = replayEvery;
   cur = () => state;
   let step = 0;
   const ctx = () => `game ${g} step ${step} (seed ${values.seed}${modules.length ? `, modules ${modules.join('+')}` : ''})`;
@@ -218,7 +229,11 @@ for (let g = 0; g < games; g++) {
       eventsTotal++;
       bump(e.type);
       check(state, log, `${ctx()} after ${e.type}`);
-      if (log.length % replayEvery === 0 && JSON.stringify(replay(log)) !== JSON.stringify(state)) throw new Error(`${ctx()}: replay diverged`);
+      if (log.length % 32 === 0) checkpoints.set(log.length, state);
+      if (log.length >= nextReplay) {
+        nextReplay *= 2;
+        if (JSON.stringify(replay(log)) !== JSON.stringify(state)) throw new Error(`${ctx()}: replay diverged`);
+      }
     }
     return true;
   };
@@ -234,7 +249,10 @@ for (let g = 0; g < games; g++) {
       } else if (roll < 0.035 && log.length > 3) {
         // Undo: drop the last 1-3 events and replay (the server's undo does the same).
         log = log.slice(0, Math.max(1, log.length - 1 - Math.floor(rng() * 3)));
-        state = replay(log)!;
+        for (const n of [...checkpoints.keys()]) if (n > log.length) checkpoints.delete(n);
+        const at = Math.max(...checkpoints.keys());
+        state = checkpoints.get(at)!;
+        for (const e of log.slice(at)) state = apply(state, e);
         check(state, log, `${ctx()} (undo)`);
         bump('undo');
         continue;
