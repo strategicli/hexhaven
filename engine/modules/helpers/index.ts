@@ -9,6 +9,7 @@ import { handTotal, legalRoadSpots, pieceCount, refreshLongestRoad, robberVictim
 import { shuffle } from '../../rng.ts';
 import { PIECE_LIMITS, RESOURCES, type Command, type GameEvent, type GameState, type Hand, type Pending } from '../../types.ts';
 import { fail, isOn, myPending, needFree, ok, opt, type RulesModule } from '../api.ts';
+import { helpersBot } from './bot.ts';
 import { MAX_SHIPS, movable, moveTargets, shipCount, shipSpots } from '../sea/ships.ts';
 import { pirateVictims } from '../sea/index.ts';
 import type { Rng } from '../../rng.ts';
@@ -215,6 +216,7 @@ export const helpers: RulesModule = {
   name: 'Helping Hands',
   blurb: 'Players who are behind get a helper card with a once-per-turn power.',
   group: 'catchup',
+  bot: helpersBot,
   options: { onlyBehind: { label: 'Helpers work only for players under 7 points who are not 2 or more ahead (off: everyone can use them)', default: true } },
 
   board: (board, { rng }) => ({ ...board, ext: { ...board.ext, helpers: { order: shuffle(rng, HELPER_IDS) } } }), // HLP-1

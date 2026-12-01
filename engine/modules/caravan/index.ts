@@ -9,6 +9,7 @@
 // so a winner always has at least one side.
 
 import type { RulesModule } from '../api.ts';
+import { caravanBot } from './bot.ts';
 import { dropPending, fail, myPending, ok } from '../api.ts';
 import { hexCornerKeys } from '../../board.ts';
 import { canAfford, refreshLongestRoad as refreshLongest } from '../../rules.ts';
@@ -112,6 +113,7 @@ export const caravan: RulesModule = {
   name: 'Desert Caravans',
   blurb: 'Vote to stretch a camel trail. Homes beside it score more.',
   group: 'addon',
+  bot: caravanBot,
 
   board(board) {
     if (board.ext?.caravan?.oasis) return board;
