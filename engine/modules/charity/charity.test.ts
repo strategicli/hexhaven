@@ -66,7 +66,7 @@ test('UND-4 stacks with Consolation Prize on a dry roll', () => {
   const s0 = uneven(['consolation', 'charity']);
   const s = run(forceTotal({ ...s0, current: 0 }, totalWhere(s0, (got) => got.length === 0)), 0, { type: 'roll' });
   assert.deepEqual(picks(s), [2]);
-  assert.deepEqual(picks(s, 'consolation'), [0, 1, 2]);
+  assert.deepEqual(picks(s, 'consolation'), [2]); // only the player alone in last place (CON-7)
   assert.ok(!refused(s, 2, { type: 'charity.pick', resource: 'ore' }));
 });
 

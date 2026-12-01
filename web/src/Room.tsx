@@ -391,6 +391,15 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
           </li>
         ))}
       </ul>
+      {isAdmin && !full && (
+        <div class="add-bot row" data-testid="add-bot">
+          <span class="small" aria-label="Add a computer player"><Icon name="robot" size={16} /> Add</span>
+          {(['easy', 'medium', 'hard'] as const).map((l) => (
+            <button key={l} class="chip" data-testid={`add-bot-${l}`} onClick={() => change(runBot, () => api.addBot(code, l))}><Icon name="plus" size={14} /> {l[0].toUpperCase() + l.slice(1)}</button>
+          ))}
+          <Err text={botErr} />
+        </div>
+      )}
       {mySeat === null && (
         <>
           <WhoAmI family={family} name={name} setName={setName} />
@@ -404,17 +413,6 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
       )}
       <BoardPreview room={room} code={code} isAdmin={isAdmin} onChanged={refresh} />
       <RoomSettings room={room} code={code} isAdmin={isAdmin} onChanged={refresh} />
-      {isAdmin && !full && (
-        <div class="box" data-testid="add-bot">
-          <h3><Icon name="robot" /> Add computer player</h3>
-          <div class="row">
-            {(['easy', 'medium', 'hard'] as const).map((l) => (
-              <button key={l} data-testid={`add-bot-${l}`} onClick={() => change(runBot, () => api.addBot(code, l))}><Icon name="plus" /> {l[0].toUpperCase() + l.slice(1)}</button>
-            ))}
-          </div>
-          <Err text={botErr} />
-        </div>
-      )}
       <button data-testid="copy-link" onClick={copyLink}><Icon name="copy" /> Copy invite link</button>
       {copied && <p class={copied === 'Copied' ? 'ok small' : 'err'} role="status" data-testid="copy-result"><Icon name={copied === 'Copied' ? 'check-circle' : 'prohibit'} size={16} /> {copied}</p>}
       <p class="muted small">{link}</p>

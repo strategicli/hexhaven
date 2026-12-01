@@ -781,7 +781,7 @@ See Combining (consolation, knights, sea).
 ## Consolation Prize
 
 ### Summary
-If a roll gives you nothing, you may take 1 resource of your choice.
+If you are clearly losing and a roll gives you nothing, you may take 1 resource of your choice.
 
 ### Components and counts
 None.
@@ -796,6 +796,7 @@ None.
 - CON-4. If Keeps & Raiders aqueduct applies to a player, the aqueduct pick is used and Consolation Prize gives that player nothing from that roll. A player never gets both.
 - CON-5. If the bank has no resource, no prompt.
 - CON-6. A player with no homes (impossible after setup) gets nothing.
+- CON-7. Only a player who is clearly losing qualifies: alone in last place, and under 5 points. Players tied for last are not losing, so nobody qualifies (as after setup, when everyone has 2). For this rule only, the score is the points everyone can see plus half a point for each unplayed development card (a hidden victory-point card counts half too). Rule sets with their own cards (progress cards and so on) add nothing. Brandon, 2026-12-01.
 
 ### Scoring
 None.

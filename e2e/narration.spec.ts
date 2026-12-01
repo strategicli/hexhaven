@@ -51,7 +51,7 @@ test('one-roll turn order, narrated computer turns, pulses, pops and card pictur
   // ---- setup, then play my turns; narrate what the computers do ----
   let consolationShot = false;
   const deadline = Date.now() + 8 * 60_000;
-  while (Date.now() < deadline && !(taken.has('narration-done') && taken.has('card-pop') && taken.has('piece-pulse') && (consolationShot || seen.size > 400))) {
+  while (Date.now() < deadline && !(taken.has('narration-done') && taken.has('card-pop') && taken.has('piece-pulse'))) {
     await watch();
     const pick = page.locator('[data-testid="prompt-consolation.pick"]');
     if (await pick.isVisible()) {

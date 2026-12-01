@@ -366,3 +366,4 @@ details.adv[open] { display: flex; flex-direction: column; gap: 8px; }
   .piece.fresh { animation: none; }
 }
 @keyframes delta-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+.add-bot { margin: 4px 0 12px; } .add-bot .chip { min-height: 40px; padding: 0 10px; font-size: 0.9rem; }
