@@ -55,7 +55,8 @@ export const oil: RulesModule = {
   cards: { oil: 15 },
 
   // ---- setup (OIL-1) ----
-  board(board, { rng }) {
+  board(board, { rng, players }) {
+    const want = players >= 5 ? 6 : 4; // 5-6 players: six wells on the bigger board
     const home = new Set<string>(board.ext?.sea?.homeHexes ?? []);
     const cands = board.hexes.filter((h) => h.number !== null && h.number !== 6 && h.number !== 8 && !NOT_WELL.has(h.terrain));
     const terrains = new Set(cands.map((h) => h.terrain)).size;
@@ -63,16 +64,16 @@ export const oil: RulesModule = {
       const wells: typeof cands = [];
       // Home island first when there is one; then the rest.
       for (const h of [...shuffle(rng, cands.filter((c) => home.has(c.id))), ...shuffle(rng, cands.filter((c) => !home.has(c.id)))]) {
-        if (wells.length === 4) break;
+        if (wells.length === want) break;
         const adj = hexNeighbors(h.q, h.r).map(([q, r]) => hexId(q, r));
-        if (wells.some((w) => adj.includes(w.id) || (distinct && w.terrain === h.terrain))) continue;
+        if (wells.some((w) => adj.includes(w.id) || (distinct && wells.length < 4 && w.terrain === h.terrain))) continue;
         wells.push(h);
       }
       return wells;
     };
     let best = pick(terrains >= 4);
-    for (let t = 0; t < 30 && best.length < 4 && terrains >= 4; t++) best = pick(true);
-    if (best.length < 4) best = pick(false);
+    for (let t = 0; t < 30 && best.length < want && terrains >= 4; t++) best = pick(true);
+    if (best.length < want) best = pick(false);
     if (best.length < 2) throw new Error('Oil Wells needs at least 2 land tiles with numbers other than 6 and 8');
     return { ...board, ext: { ...board.ext, oil: { wells: best.map((h) => h.id) } } };
   },

@@ -65,12 +65,41 @@ const BASE_TERRAIN: Terrain[] = [
 
 const BASE_NUMBERS = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
 
+/** The 30-tile board for 5-6 players: more of every terrain and 2 deserts. */
+const BIG_TERRAIN: Terrain[] = [
+  ...Array<Terrain>(6).fill('forest'),
+  ...Array<Terrain>(6).fill('pasture'),
+  ...Array<Terrain>(6).fill('fields'),
+  ...Array<Terrain>(5).fill('hills'),
+  ...Array<Terrain>(5).fill('mountains'),
+  'desert',
+  'desert',
+];
+/** 28 tokens, one per land tile: 2 and 12 twice, every other number (not 7) three times. */
+const BIG_NUMBERS = [2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 8, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 11, 12, 12];
+const BIG_PORTS: (Resource | 'any')[] = [...Array<'any'>(6).fill('any'), 'brick', 'lumber', 'wool', 'grain', 'ore'];
+
+/** Tiles per row of the 5-6 player board, top to bottom (3+4+5+6+5+4+3 = 30). */
+const BIG_ROWS = [3, 4, 5, 6, 5, 4, 3];
+
+/** Axial coordinates of the 5-6 player board. Rows centre on lattice column x = 1. */
+export function bigCoords(): [number, number][] {
+  const out: [number, number][] = [];
+  BIG_ROWS.forEach((len, i) => {
+    const r = i - 3;
+    for (let k = 0; k < len; k++) out.push([(1 - (len - 1) + 2 * k - r) / 2, r]);
+  });
+  return out;
+}
+
 const BASE_PORTS: (Resource | 'any')[] = ['any', 'any', 'any', 'any', 'brick', 'lumber', 'wool', 'grain', 'ore'];
 
 /** Gaps between ports walking the 30 coastal edges of the 19-hex board. */
 const PORT_GAPS = [3, 4, 3, 3, 4, 3, 3, 4, 3];
 
 export interface BoardOptions {
+  /** 5-6 players: the 30-tile board (2 deserts, 28 tokens, 11 harbors). */
+  big?: boolean;
   balancedSixEight?: boolean;
   /** Separate seeds for tiles, numbers and harbors (the lobby shuffles each on its own). Absent = one stream from `seed`. */
   seeds?: [number, number, number];
@@ -130,9 +159,9 @@ function sixEightAdjacent(hexes: Hex[]): boolean {
   return false;
 }
 
-function placeNumbers(rng: Rng, hexes: Hex[], balanced: boolean): void {
+function placeNumbers(rng: Rng, hexes: Hex[], balanced: boolean, tokens = BASE_NUMBERS): void {
   for (let attempt = 0; attempt < 1000; attempt++) {
-    const numbers = shuffle(rng, BASE_NUMBERS);
+    const numbers = shuffle(rng, tokens);
     let i = 0;
     for (const h of hexes) h.number = h.terrain === 'desert' ? null : numbers[i++];
     if (!balanced || !sixEightAdjacent(hexes)) return;
@@ -142,8 +171,8 @@ function placeNumbers(rng: Rng, hexes: Hex[], balanced: boolean): void {
 /** Standard 19-hex board for 3-4 players. */
 export function generateBaseBoard(seed: number, options: BoardOptions = {}): Board {
   let rng = makeRng(options.seeds ? options.seeds[0] : seed);
-  const terrain = shuffle(rng, BASE_TERRAIN);
-  const hexes: Hex[] = hexagonCoords(2).map(([q, r], i) => ({
+  const terrain = shuffle(rng, options.big ? BIG_TERRAIN : BASE_TERRAIN);
+  const hexes: Hex[] = (options.big ? bigCoords() : hexagonCoords(2)).map(([q, r], i) => ({
     id: hexId(q, r),
     q,
     r,
@@ -151,19 +180,20 @@ export function generateBaseBoard(seed: number, options: BoardOptions = {}): Boa
     number: null,
   }));
   if (options.seeds) rng = makeRng(options.seeds[1]);
-  placeNumbers(rng, hexes, options.balancedSixEight ?? true);
+  placeNumbers(rng, hexes, options.balancedSixEight ?? true, options.big ? BIG_NUMBERS : BASE_NUMBERS);
   if (options.seeds) rng = makeRng(options.seeds[2]);
 
   const { vertices, edges } = buildGraph(hexes);
   const coast = coastalEdges(hexes);
   const offset = Math.floor(rng() * coast.length);
-  const kinds = shuffle(rng, BASE_PORTS);
+  const kinds = shuffle(rng, options.big ? BIG_PORTS : BASE_PORTS);
   const ports: Port[] = [];
   let at = offset;
   for (let i = 0; i < kinds.length; i++) {
     const kind = kinds[i];
     ports.push({ edge: coast[at % coast.length], kind, ratio: kind === 'any' ? 3 : 2 });
-    at += PORT_GAPS[i];
+    // The big board spaces its 11 harbors as evenly as the coast allows.
+    at += options.big ? Math.floor(((i + 1) * coast.length) / kinds.length) - Math.floor((i * coast.length) / kinds.length) : PORT_GAPS[i];
   }
 
   const desert = hexes.find((h) => h.terrain === 'desert')!;

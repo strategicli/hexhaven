@@ -511,7 +511,7 @@ test('SEA-6: in round 2, ships are offered only after "ship" is chosen, and road
 
 test('SCN-6: every hand-made sea board passes the board checks and has the required rule sets listed', () => {
   const sea = Object.values(SCENARIOS).filter((sc) => sc.id.startsWith('sea-'));
-  assert.equal(sea.length, 4);
+  assert.equal(sea.length, 5);
   for (const sc of sea) {
     assert.deepEqual(sc.requires, ['sea'], sc.id);
     const board = boardFromScenario(sc);
@@ -520,7 +520,7 @@ test('SCN-6: every hand-made sea board passes the board checks and has the requi
     const specs = sc.ports.map((p) => ({ q: p.q, r: p.r, side: p.side, kind: p.kind }));
     const err = seaBoardError({ hexes, ports: specs, ext: cfg as never, robber: board.robber }, 3);
     assert.equal(err, null, `${sc.id}: ${err}`);
-    assert.ok(sc.players && sc.players[0] >= 2 && sc.players[1] <= 4);
+    assert.ok(sc.players && sc.players[0] >= 2 && sc.players[1] <= 6);
     assert.doesNotMatch(`${sc.name} ${sc.blurb}`, /catan|seafarers/i);
   }
 });
@@ -549,8 +549,8 @@ test('SCN-4: a fog scenario shuffles its stack at game creation and keeps the sa
   assert.equal(sa.filter((x: { terrain: string }) => x.terrain === 'desert').length, 1);
 });
 
-test('SCN-10..18: the random island map keeps every board rule for 2, 3 and 4 players (with and without fog)', () => {
-  for (const players of [2, 3, 4]) {
+test('SCN-10..18: the random island map keeps every board rule for 2 to 6 players (with and without fog)', () => {
+  for (const players of [2, 3, 4, 5, 6]) {
     let made = 0;
     for (let seed = 0; seed < 300; seed++) {
       const fog = seed % 3 === 0;
@@ -559,12 +559,12 @@ test('SCN-10..18: the random island map keeps every board rule for 2, 3 and 4 pl
       made++;
       assert.equal(seaBoardError(plan, 2), null, `${players}p seed ${seed}`);
       const land = plan.hexes.filter((h) => h.terrain !== 'sea' && h.terrain !== 'fog').length + (plan.ext.fog?.stack.filter((x) => x.terrain !== 'sea').length ?? 0);
-      assert.equal(land, { 2: 14, 3: 24, 4: 36 }[players], 'SCN-10 land count');
+      assert.equal(land, { 2: 14, 3: 24, 4: 36, 5: 44, 6: 50 }[players], 'SCN-10 land count');
       const gold = plan.hexes.filter((h) => h.terrain === 'gold').length + (plan.ext.fog?.stack.filter((x) => x.terrain === 'gold').length ?? 0);
-      assert.equal(gold, { 2: 1, 3: 2, 4: 3 }[players], 'SCN-13 gold count');
-      assert.equal(plan.ports.length, { 2: 6, 3: 9, 4: 11 }[players], 'SCN-15 harbor count');
+      assert.equal(gold, { 2: 1, 3: 2, 4: 3, 5: 3, 6: 4 }[players], 'SCN-13 gold count');
+      assert.equal(plan.ports.length, { 2: 6, 3: 9, 4: 11, 5: 13, 6: 15 }[players], 'SCN-15 harbor count');
       assert.ok(plan.ports.filter((p) => p.kind !== 'any').length === 5);
-      if (fog) assert.equal(plan.ext.fog!.stack.length, { 2: 4, 3: 6, 4: 8 }[players]);
+      if (fog) assert.equal(plan.ext.fog!.stack.length, { 2: 4, 3: 6, 4: 8, 5: 10, 6: 12 }[players]);
     }
     assert.ok(made >= 280, `${players}p: the generator should rarely fall back (${made}/300)`);
   }
@@ -585,7 +585,7 @@ test('SEA-1/SCN-10: with no board chosen, Open Seas builds a random island map; 
 // ---- fuzz -------------------------------------------------------------------
 
 test('SEA fuzz: random games on every sea board and the random map keep every Open Seas invariant and replay exactly', () => {
-  const boards: (string | undefined)[] = [undefined, 'sea-first-voyage', 'sea-twin-shores', 'sea-spice-chain', 'sea-hidden-coast'];
+  const boards: (string | undefined)[] = [undefined, 'sea-first-voyage', 'sea-twin-shores', 'sea-spice-chain', 'sea-hidden-coast', 'sea-grand-fleet'];
   for (const [i, scenario] of boards.entries()) {
     for (let g = 0; g < 2; g++) {
       const rng = makeRng(i * 100 + g);

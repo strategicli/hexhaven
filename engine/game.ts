@@ -15,6 +15,8 @@ import {
   canAfford,
   cardKinds,
   cardTotals,
+  isBig,
+  sbpOn,
   discardLimit,
   victoryTarget,
   devPlayable,
@@ -40,6 +42,7 @@ import {
   DEFAULT_RULES,
   DEV_CARDS,
   DEV_DECK,
+  DEV_DECK_BIG,
   PIECE_LIMITS,
   RESOURCES,
   TERRAIN_RESOURCE,
@@ -90,9 +93,8 @@ export interface NewGameOptions {
 
 /** Build the opening event. The whole board is stored in it. */
 export function createGameEvent(opts: NewGameOptions): GameEvent {
-  if (opts.players.length < 2 || opts.players.length > 4) {
-    throw new Error('Base game supports 2-4 players');
-  }
+  const count = opts.players.length;
+  if (count < 2 || count > 6) throw new Error('The game supports 2-6 players');
   const asked = opts.rules ?? {};
   const on = activeModules(asked);
   const rules: HouseRules = { ...DEFAULT_RULES, ...Object.assign({}, ...on.map((m) => m.rules ?? {})), ...asked };
@@ -110,8 +112,14 @@ export function createGameEvent(opts: NewGameOptions): GameEvent {
   const seed = opts.seed ?? fixed?.[0] ?? randomSeed();
   const scenario = rules.scenario ? SCENARIOS[rules.scenario] : undefined;
   if (rules.scenario && !scenario) throw new Error('Unknown board ' + rules.scenario);
+  if (scenario?.players && (count < scenario.players[0] || count > scenario.players[1])) {
+    throw new Error(`${scenario.name} is for ${scenario.players[0]} to ${scenario.players[1]} players`);
+  }
+  // 5-6 players: the Special Building Phase is on unless the room switched it off; smaller games never have it.
+  if (isBig(count)) rules.specialBuild = asked.specialBuild ?? true;
+  else delete rules.specialBuild;
   if (scenario?.victoryPoints && asked.victoryPoints === undefined) rules.victoryPoints = scenario.victoryPoints;
-  let board = scenario ? boardFromScenario(scenario) : generateBaseBoard(seed, { balancedSixEight: rules.balancedSixEight, seeds: fixed });
+  let board = scenario ? boardFromScenario(scenario) : generateBaseBoard(seed, { balancedSixEight: rules.balancedSixEight, seeds: fixed, big: isBig(count) });
   // Module boards use their own stream so the base layout for a seed never changes.
   const rng = makeRng((seed ^ 0x9e3779b9) >>> 0);
   for (const m of on) if (m.board) board = m.board(board, { rules, rng, players: opts.players.length });
@@ -153,6 +161,8 @@ export function decide(
 
 /** First module veto for this command (guard, or beforeEndTurn for endTurn), or null. */
 function guardError(state: GameState, seat: number, cmd: Command): string | null {
+  const veto = sbpError(state, seat, cmd);
+  if (veto) return veto;
   for (const m of mods(state)) {
     const e = m.guard?.(state, seat, cmd) ?? (cmd.type === 'endTurn' ? m.beforeEndTurn?.(state, seat) : null);
     if (e) return e;
@@ -187,6 +197,15 @@ function finalize(state: GameState, events: GameEvent[], rng: Rng): DecideResult
   return { ok: true, events: out };
 }
 
+/** Commands that build or buy (the only moves of the Special Building Phase), besides answering a prompt and passing. */
+const SBP_BUILD = new Set(['placeRoad', 'placeSettlement', 'placeCity', 'buyDevCard', 'endTurn', 'sea.buildShip', 'knights.buildKnight', 'knights.buildWall', 'river.buildBridge']);
+
+/** Special Building Phase: no trading and no cards, only building and buying (a prompt addressed to you may still be answered). */
+function sbpError(state: GameState, seat: number, cmd: Command): string | null {
+  if (!state.sbp || SBP_BUILD.has(cmd.type) || state.pending.some((p) => p.seat === seat)) return null;
+  return 'In the Special Building Phase you can only build or buy';
+}
+
 const OFF_TURN = new Set(['rerollOrder', 'discard', 'offerTrade', 'respondTrade', 'confirmTrade', 'cancelTrade']);
 const isResource = (r: unknown) => (RESOURCES as readonly unknown[]).includes(r);
 
@@ -211,6 +230,21 @@ function pick<T>(rng: Rng, weights: Record<string, number>): T {
     i -= n;
   }
   throw new Error('empty draw');
+}
+
+/** The event that ends `me`'s turn, or their Special Building slot: it names who is up next and what phase follows. */
+function turnEndedEvent(state: GameState, me: number): GameEvent {
+  if (state.sbp) {
+    const [next, ...left] = state.sbp.left;
+    return next === undefined ? { type: 'turnEnded', seat: me, next: state.sbp.then } : { type: 'turnEnded', seat: me, next, sbp: { then: state.sbp.then, left } };
+  }
+  const then = nextSeat(state);
+  if (!sbpOn(state)) return { type: 'turnEnded', seat: me, next: then };
+  // Everyone else, in turn order starting after the player who just played.
+  const n = state.players.length;
+  const at = state.order ? state.order.indexOf(me) : me;
+  const others = Array.from({ length: n - 1 }, (_, i) => seatAtTurn(state, (at + 1 + i) % n));
+  return { type: 'turnEnded', seat: me, next: others[0], sbp: { then, left: others.slice(1) } };
 }
 
 function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): DecideResult {
@@ -282,7 +316,7 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
     case 'endTurn': {
       const bad = needFree();
       if (bad) return fail(bad);
-      return ok({ type: 'turnEnded', seat: me, next: nextSeat(state) });
+      return ok(turnEndedEvent(state, me));
     }
 
     // ---- robber ----
@@ -468,7 +502,7 @@ function sanitizeRules(input: Partial<HouseRules>, state?: GameState): Partial<H
     out[k] = Math.min(hi, Math.max(lo, Math.round(v)));
     return true;
   };
-  const flag = (k: 'friendlyRobber' | 'balancedSixEight' | 'tradeBetweenNonCurrent' | 'turnOrderRoll' | 'orderReroll' | 'gentleStart') => {
+  const flag = (k: 'friendlyRobber' | 'balancedSixEight' | 'tradeBetweenNonCurrent' | 'turnOrderRoll' | 'orderReroll' | 'gentleStart' | 'specialBuild') => {
     const v = input[k];
     if (v === undefined) return true;
     if (typeof v !== 'boolean') return false;
@@ -476,7 +510,7 @@ function sanitizeRules(input: Partial<HouseRules>, state?: GameState): Partial<H
     return true;
   };
   const ok = num('victoryPoints', 3, 20) && num('discardLimit', 2, 30) && num('bankRatio', 2, 6)
-    && flag('friendlyRobber') && flag('balancedSixEight') && flag('tradeBetweenNonCurrent') && flag('turnOrderRoll') && flag('orderReroll') && flag('gentleStart');
+    && flag('friendlyRobber') && flag('balancedSixEight') && flag('tradeBetweenNonCurrent') && flag('turnOrderRoll') && flag('orderReroll') && flag('gentleStart') && flag('specialBuild');
   return ok ? out : null;
 }
 
@@ -556,14 +590,14 @@ function dropPending(s: GameState, pred: (p: Pending) => boolean): void {
 
 export function apply(state: GameState | null, event: GameEvent): GameState {
   if (event.type === 'gameCreated') {
-    const totals = cardTotals(event.rules);
+    const totals = cardTotals(event.rules, event.players.length);
     const s: GameState = {
       phase: 'setup',
       rules: { ...event.rules },
       board: structuredClone(event.board),
       players: event.players.map((p) => ({ ...p, hand: Object.fromEntries(Object.keys(totals).map((k) => [k, 0])), dev: emptyDev(), devNew: emptyDev(), played: emptyDev() })),
       bank: totals,
-      devDeck: { ...DEV_DECK },
+      devDeck: { ...(isBig(event.players.length) ? DEV_DECK_BIG : DEV_DECK) },
       current: 0,
       turn: 0,
       dice: null,
@@ -673,15 +707,24 @@ function baseApply(s: GameState, event: BaseEvent): void {
       }
       break;
     }
-    case 'turnEnded':
+    case 'turnEnded': {
+      // Cards bought in a Special Building slot become playable on that player's next turn, so only the builder's are cleared.
+      if (event.sbp || s.sbp) s.players[event.seat].devNew = emptyDev();
+      else for (const p of s.players) p.devNew = emptyDev();
       s.current = event.next;
-      s.turn++;
-      s.hasRolled = false;
+      if (event.sbp) {
+        s.sbp = { then: event.sbp.then, left: [...event.sbp.left] };
+        s.hasRolled = true; // a builder needs no roll
+      } else {
+        delete s.sbp;
+        s.turn++;
+        s.hasRolled = false;
+      }
       s.dice = null;
       s.devPlayedThisTurn = false;
       s.offers = [];
-      for (const p of s.players) p.devNew = emptyDev();
       break;
+    }
     case 'settlementBuilt': {
       const p = s.players[event.seat];
       s.buildings[event.vertex] = { kind: 'settlement', owner: event.seat };
@@ -811,6 +854,7 @@ function baseApply(s: GameState, event: BaseEvent): void {
       s.rules = { ...s.rules, ...event.rules };
       break;
     case 'admin.currentSet':
+      delete s.sbp;
       s.current = event.seat;
       s.hasRolled = false;
       s.dice = null;
@@ -870,7 +914,7 @@ export function legalCommands(state: GameState, seat: number): Command[] {
   const out = baseLegal(state, seat);
   const ms = mods(state);
   for (const m of ms) if (m.legal) out.push(...m.legal(state, seat));
-  return ms.length ? out.filter((c) => !guardError(state, seat, c)) : out;
+  return ms.length || state.sbp ? out.filter((c) => !guardError(state, seat, c)) : out;
 }
 
 function baseLegal(state: GameState, seat: number): Command[] {
@@ -979,7 +1023,8 @@ function baseDescribe(event: BaseEvent, before: GameState | null): string {
       return `${name(event.seat)} rolled ${skipped}${event.dice.total}${tail}`;
     }
     case 'turnEnded':
-      return `${name(event.seat)} ended their turn`;
+      if (before?.sbp) return `${name(event.seat)} finished building`;
+      return `${name(event.seat)} ended their turn${event.sbp ? '. Special Building Phase: the others may build or buy' : ''}`;
     case 'settlementBuilt':
       return `${name(event.seat)} built a settlement${event.gains && handText(event.gains) ? ` and received ${handText(event.gains)}` : ''}`;
     case 'roadBuilt':

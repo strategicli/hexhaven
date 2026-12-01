@@ -28,7 +28,7 @@ import { BOT_LEVELS, nextBotMove, type BotLevel } from '../engine/bots.ts';
 import type { ChatRow, EventRow, SeatRow, Store } from './store.ts';
 import { resultFor, type FamilyMember, type ResultsSink } from './family.ts';
 
-export const MAX_SEATS = 4;
+export const MAX_SEATS = 6;
 /** Hard cap on computer moves made inside one request (a safety net, a real game never gets near it). */
 export const MAX_BOT_ACTIONS = 500;
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -348,7 +348,12 @@ export class Rooms {
       if (r.seats.length < 2) throw new HttpError(409, 'Need at least 2 players');
       if (humansOnly(r.rules) && r.seats.some((s) => s.bot)) throw new HttpError(409, HUMANS_ONLY);
       // New games roll for turn order unless the host switched that off (a fixed seed means a scripted test game, which keeps seat order).
-      const ev = createGameEvent({ players: r.seats.map((s) => ({ name: s.name, color: s.color })), rules: { ...(seed === undefined ? { turnOrderRoll: true } : {}), ...r.rules }, seed });
+      let ev;
+      try {
+        ev = createGameEvent({ players: r.seats.map((s) => ({ name: s.name, color: s.color })), rules: { ...(seed === undefined ? { turnOrderRoll: true } : {}), ...r.rules }, seed });
+      } catch (e) {
+        throw new HttpError(409, (e as Error).message); // e.g. a fixed board that is not made for this many players
+      }
       return this.append(r, `admin:${me.seat}`, [ev]);
     });
     await this.runBots(code); // a computer may hold the first setup seat

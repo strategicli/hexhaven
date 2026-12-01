@@ -116,7 +116,7 @@ export const sea: RulesModule = {
     const plan = generateIslandMap(players, rng, rules.options?.['sea.fog'] === true);
     if (plan) return fromPlan(plan);
     // SCN-10: after 500 tries, the nearest hand-made board.
-    return withDefaults(boardFromScenario(SCENARIOS[players === 2 ? 'sea-twin-shores' : 'sea-first-voyage']), rng);
+    return withDefaults(boardFromScenario(SCENARIOS[players === 2 ? 'sea-twin-shores' : players >= 5 ? 'sea-grand-fleet' : 'sea-first-voyage']), rng);
   },
 
   init(s) {

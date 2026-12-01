@@ -37,6 +37,8 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
     save({ ...rules, modules, scenario });
   };
   const boards = Object.values(SCENARIOS).filter((sc) => (sc.requires ?? []).every((m) => on.includes(m)));
+  const seated = room.seats.length;
+  const big = seated >= 5;
 
   if (!isAdmin) {
     const names = MODULES.filter((m) => on.includes(m.id as ModuleId)).map((m) => m.name);
@@ -44,6 +46,7 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
       <div class="box" data-testid="room-rules">
         <h3><Icon name="cards" /> Game rules</h3>
         <p class="small">{names.length ? names.join(', ') : 'Base game'}{rules.scenario ? ` on ${SCENARIOS[rules.scenario]?.name ?? rules.scenario}` : ''}</p>
+        {big && <p class="small muted">{rules.specialBuild === false ? 'No Special Building Phase.' : 'Special Building Phase: after each turn the others may build or buy.'}</p>}
         <p class="small muted">{rules.turnOrderRoll === false ? 'Players take turns in seat order.' : 'Everyone rolls the dice to decide who goes first.'}</p>
       </div>
     );
@@ -61,6 +64,12 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
           <label class="check sub">
             <input type="checkbox" data-testid="rule-orderReroll" checked={!!rules.orderReroll} onChange={() => save({ ...rules, orderReroll: !rules.orderReroll })} />
             <span class="small">Let anyone ask for a new roll once the order is set (until the first piece is placed)</span>
+          </label>
+        )}
+        {big && (
+          <label class="check">
+            <input type="checkbox" data-testid="rule-specialBuild" checked={rules.specialBuild !== false} onChange={() => save({ ...rules, specialBuild: rules.specialBuild === false })} />
+            <span><b>Special Building Phase</b> <span class="muted small">After each turn, everyone else in order may build or buy (no trading, no cards). Pass to skip.</span></span>
           </label>
         )}
         <label class="check">
@@ -118,20 +127,21 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
           <span>Board</span>
           <select data-testid="rule-board" value={rules.scenario ?? ''} onChange={(e) => save({ ...rules, scenario: e.currentTarget.value || undefined })}>
             <option value="">Random</option>
-            {boards.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            {boards.map((b) => <option key={b.id} value={b.id}>{b.name}{b.players ? ` (${b.players[0]}-${b.players[1]} players)` : ''}</option>)}
           </select>
         </label>
       )}
-      {warnings(on, rules.scenario).map((w) => <p key={w} class="small warn" data-testid="rules-warning">⚠️ {w}</p>)}
+      {warnings(on, rules.scenario, seated).map((w) => <p key={w} class="small warn" data-testid="rules-warning">⚠️ {w}</p>)}
       <Err text={err} />
     </div>
   );
 }
 
 /** Mixes that may play badly. Boards are dealt at the start, so only a chosen board can be checked exactly. */
-function warnings(on: ModuleId[], scenario: string | undefined): string[] {
+function warnings(on: ModuleId[], scenario: string | undefined, seated: number): string[] {
   const out: string[] = [];
   const sc = scenario ? SCENARIOS[scenario] : undefined;
+  if (sc?.players && seated >= 2 && (seated < sc.players[0] || seated > sc.players[1])) out.push(`${sc.name} is for ${sc.players[0]} to ${sc.players[1]} players; you have ${seated} seated.`);
   if (on.includes('harbor')) {
     const n = sc?.ports.length;
     if (n !== undefined && n < 3) out.push(`Harbor Master: this board has only ${n} harbor${n === 1 ? '' : 's'}; it works best with 3 or more.`);

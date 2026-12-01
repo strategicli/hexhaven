@@ -70,6 +70,8 @@ export interface HouseRules {
   bankRatio: number;
   /** New games only: everyone rolls the dice before setup to decide the turn order (ties re-roll). Absent = seat order. */
   turnOrderRoll?: boolean;
+  /** 5-6 players: after each turn every other player may build or buy before the next turn (default on at 5-6). */
+  specialBuild?: boolean;
   /** Anyone may ask for the whole turn-order roll again, until the first piece is placed. */
   orderReroll?: boolean;
   /** Gentle start: a 7 is re-rolled automatically until every player has finished 2 turns. */
@@ -100,6 +102,8 @@ export const DEFAULT_RULES: HouseRules = {
 export type DevCard = 'knight' | 'vp' | 'roadBuilding' | 'yearOfPlenty' | 'monopoly';
 export const DEV_CARDS: readonly DevCard[] = ['knight', 'vp', 'roadBuilding', 'yearOfPlenty', 'monopoly'];
 export const DEV_DECK: Readonly<Record<DevCard, number>> = { knight: 14, vp: 5, roadBuilding: 2, yearOfPlenty: 2, monopoly: 2 };
+/** The deck for 5-6 players: 6 more knights and one more of each other action card. */
+export const DEV_DECK_BIG: Readonly<Record<DevCard, number>> = { knight: 20, vp: 5, roadBuilding: 3, yearOfPlenty: 3, monopoly: 3 };
 export type DevHand = Record<DevCard, number>;
 
 export type BuildKind = 'road' | 'settlement' | 'city' | 'devCard';
@@ -197,6 +201,8 @@ export interface GameState {
   /** Snake-order setup progress; null once the main phase starts. */
   setup: { step: number; vertex: string | null } | null;
   pending: Pending[];
+  /** Special Building Phase in progress (5-6 players): `current` is the builder, `left` build after them, then `then` starts a regular turn. */
+  sbp?: { then: number; left: number[] };
   devPlayedThisTurn: boolean;
   longestRoad: number | null; // holder seat
   largestArmy: number | null; // holder seat
@@ -279,7 +285,8 @@ export type BaseEvent =
   | { type: 'orderRerolled'; seat: number }
   /** `ignored`: earlier white-dice rolls of 7 that Gentle start threw away, in order. */
   | { type: 'rolled'; seat: number; dice: Dice; gains: Record<number, Hand>; ignored?: [number, number][] }
-  | { type: 'turnEnded'; seat: number; next: number }
+  /** `sbp`: the Special Building Phase this moves into or along; absent = `next` starts a regular turn. */
+  | { type: 'turnEnded'; seat: number; next: number; sbp?: { then: number; left: number[] } }
   /** `free`: setup or other no-cost placement. `gains`: second-settlement resources. */
   | { type: 'settlementBuilt'; seat: number; vertex: string; free: boolean; gains?: Hand }
   | { type: 'roadBuilt'; seat: number; edge: string; free: boolean }

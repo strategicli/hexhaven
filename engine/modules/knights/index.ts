@@ -119,9 +119,9 @@ export const knights: RulesModule = {
   cards: { paper: 12, cloth: 12, coin: 12 },
 
   // KNT-2: shuffle the three progress decks at board time.
-  board(board, { rules, rng }) {
+  board(board, { rules, rng, players }) {
     const noAlchemy = rules.modules?.includes('eventDeck') ?? false;
-    const deckOrder = Object.fromEntries(TRACKS.map((t) => [t, shuffle(rng, deckList(t, noAlchemy))]));
+    const deckOrder = Object.fromEntries(TRACKS.map((t) => [t, shuffle(rng, deckList(t, noAlchemy, players >= 5))]));
     return { ...board, ext: { ...board.ext, knights: { deckOrder } } };
   },
 
@@ -577,7 +577,7 @@ export const knights: RulesModule = {
       if (m && k.levels[m.seat][t] < 4) return `${t} metropolis held below level 4`;
     }
     const total = TRACKS.reduce((a, t) => a + k.decks[t].length, 0) + k.hands.flat().length + k.vpCards.flat().length;
-    const want = TRACKS.reduce((a, t) => a + deckList(t, isOn(state, 'eventDeck')).length, 0);
+    const want = TRACKS.reduce((a, t) => a + deckList(t, isOn(state, 'eventDeck'), state.players.length >= 5).length, 0);
     if (total !== want) return `progress cards not conserved (${total} != ${want})`;
     void CARDS;
     for (const p of state.players) for (const lvl of [1, 2, 3]) if (knightCount(state, p.seat, lvl) > KNIGHTS_PER_LEVEL) return `seat ${p.seat} has too many level ${lvl} knights`;
