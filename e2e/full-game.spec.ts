@@ -214,7 +214,7 @@ test('one human plus three Hard bots, played through the UI to a winner', async 
         await page.waitForTimeout(300);
       }
     } catch (e) {
-      console.log('step retry:', (e as Error).message.split('\n')[0]);
+      console.log('step retry:', (e as Error).message.split('\n').slice(0, 14).join(' / '));
       await page.waitForTimeout(300);
     }
   }
