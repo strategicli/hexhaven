@@ -3,7 +3,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { apply, legalCommands, type GameEvent, type GameState } from '../engine/index.ts';
-import { Rooms, MAX_SEATS } from './rooms.ts';
+import { Rooms, MAX_SEATS, OFFER_TIMEOUT_MS, offerBook } from './rooms.ts';
 import { resultFor, type ResultPlayer, type ResultsSink } from './family.ts';
 import { SqliteStore } from './store-sqlite.ts';
 import type { SeatRow } from './store.ts';
@@ -19,7 +19,7 @@ class FakeSink implements ResultsSink {
 }
 
 async function oneHumanThreeBots(rooms: Rooms, family: { id: number; name: string } | null = null) {
-  const host = await rooms.create('Bots', 'Ann', {}, family);
+  const host = await rooms.create('Bots', 'Ann', { botOffers: false }, family); // these tests drive only the human's own turns
   await rooms.addBot(host.code, host.token, 'easy');
   await rooms.addBot(host.code, host.token, 'medium');
   await rooms.addBot(host.code, host.token, 'hard');
@@ -286,5 +286,19 @@ describe('computer players', () => {
     await watcher;
     assert.ok(held.length > 3);
     for (const h of held) assert.equal(h.log.length, h.len, 'a held view changed after it was handed out');
+  });
+
+  test('offerBook: one offer per computer turn, and offers older than the timeout are expired', () => {
+    const row = (seq: number, ts: number, actor: string, ev: object) => ({ seq, ts, actor, json: JSON.stringify(ev), reverted: 0, batch: seq });
+    const offer = (id: number, from: number) => ({ type: 'tradeOffered', offer: { id, from, to: [1], give: { brick: 1 }, want: { ore: 1 }, responses: {} } });
+    const now = 1_000_000;
+    const r = {
+      state: { offers: [{ id: 7 }] },
+      events: [row(1, now - 99_000, 'bot:0', offer(3, 0)), row(2, now - 98_000, 'bot:0', { type: 'turnEnded', seat: 0, next: 1 }), row(3, now - OFFER_TIMEOUT_MS - 1, 'bot:2', offer(7, 2))],
+    } as unknown as Parameters<typeof offerBook>[0];
+    const early = offerBook(r, [1], now - OFFER_TIMEOUT_MS + 5000);
+    assert.deepEqual([...early.offered], [2]); // seat 0's offer was last turn
+    assert.deepEqual([...early.expired], []);
+    assert.deepEqual([...offerBook(r, [1], now).expired], [7]);
   });
 });

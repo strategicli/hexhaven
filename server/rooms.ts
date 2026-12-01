@@ -91,11 +91,31 @@ interface Loaded {
 /** How many of the newest log lines carry their event in a room view. */
 const RECENT_EVENTS = 80;
 const token = () => randomBytes(18).toString('base64url');
+/** How long a computer waits for a person to answer its trade offer before it withdraws it. */
+export const OFFER_TIMEOUT_MS = 30_000;
+
+/**
+ * What the computers need to know about trade offers, read from this turn's log: which computers already offered
+ * a person something (one offer per turn), and which open offers waited longer than OFFER_TIMEOUT_MS.
+ */
+export function offerBook(r: Loaded, humanSeats: number[], now: number): { offered: Set<number>; expired: Set<number> } {
+  const offered = new Set<number>();
+  const expired = new Set<number>();
+  const open = new Set((r.state?.offers ?? []).map((o) => o.id));
+  for (let i = r.events.length - 1; i >= 0; i--) {
+    const row = r.events[i];
+    if (row.reverted) continue;
+    if (row.json.startsWith('{"type":"turnEnded"')) break;
+    if (!row.json.startsWith('{"type":"tradeOffered"')) continue;
+    const offer = (JSON.parse(row.json) as { offer: { id: number; from: number; to: number[] } }).offer;
+    if (row.actor.startsWith('bot:') && offer.to.some((s) => humanSeats.includes(s))) offered.add(offer.from);
+    if (open.has(offer.id) && now - row.ts > OFFER_TIMEOUT_MS) expired.add(offer.id);
+  }
+  return { offered, expired };
+}
+
 const isMeta = (row: EventRow) => row.json.startsWith('{"type":"meta.');
 const isCreate = (row: EventRow) => row.json.startsWith('{"type":"gameCreated"');
-/** Rule sets (expansions, add-ons, catch-up rules) are humans-only: computer players only know the base game. */
-const humansOnly = (rules: Partial<HouseRules>) => (rules.modules?.length ?? 0) > 0;
-const HUMANS_ONLY = 'Computer players only know the base game. Turn off the extra rule sets, or remove the computer players first.';
 function roomRules(input: unknown): Partial<HouseRules> {
   try {
     return sanitizeRoomRules(input);
@@ -240,7 +260,6 @@ export class Rooms {
     const rules = roomRules(input);
     return this.withRetry(code, async (r) => {
       if (r.state) throw new HttpError(409, 'The game has started; the host can change house rules from the Admin tab');
-      if (humansOnly(rules) && r.seats.some((s) => s.bot)) throw new HttpError(409, HUMANS_ONLY);
       await this.store.setRules(r.code, JSON.stringify(rules));
       return rules;
     });
@@ -255,7 +274,6 @@ export class Rooms {
     if (!(BOT_LEVELS as readonly string[]).includes(level)) throw new HttpError(400, 'Level must be easy, medium or hard');
     return this.withRetry(code, async (r) => {
       if (r.state) throw new HttpError(409, 'Game already started');
-      if (humansOnly(r.rules)) throw new HttpError(409, HUMANS_ONLY);
       if (r.seats.length >= MAX_SEATS) throw new HttpError(409, 'Room is full');
       const label = level[0].toUpperCase() + level.slice(1);
       let name = `Computer (${label})`;
@@ -287,7 +305,6 @@ export class Rooms {
   async runBots(code: string): Promise<number> {
     let r = await this.load(code);
     if (!r.seats.some((s) => s.bot) || !r.seats.some((s) => !s.bot)) return 0; // no computers, or no person to hand the turn to
-    if (humansOnly(r.state?.rules ?? r.rules)) return 0; // computers never play rule-set games
     const rng = makeRng(randomSeed());
     let moves = 0;
     let conflicts = 0;
@@ -298,7 +315,8 @@ export class Rooms {
     while (moves < MAX_BOT_ACTIONS) {
       const bots = new Map<number, BotLevel>(r.seats.filter((s) => s.bot).map((s) => [s.seat, s.bot as BotLevel]));
       if (!r.state || r.state.phase === 'over') break;
-      const mv = nextBotMove(r.state, bots, rng);
+      const humanSeats = r.seats.filter((s) => !s.bot).map((s) => s.seat);
+      const mv = nextBotMove(r.state, bots, rng, { humanSeats, offerHumans: r.state.rules.botOffers !== false, ...offerBook(r, humanSeats, Date.now()) });
       if (!mv) break;
       const res = decide(r.state, { kind: 'seat', seat: mv.seat }, mv.command, rng);
       if (!res.ok) break; // bots only propose legal moves; if state moved under us, stop rather than spin
@@ -361,7 +379,6 @@ export class Rooms {
     await this.withRetry(code, async (r) => {
       if (r.state) throw new HttpError(409, 'Already started');
       if (r.seats.length < 2) throw new HttpError(409, 'Need at least 2 players');
-      if (humansOnly(r.rules) && r.seats.some((s) => s.bot)) throw new HttpError(409, HUMANS_ONLY);
       // New games roll for turn order unless the host switched that off (a fixed seed means a scripted test game, which keeps seat order).
       let ev;
       try {
@@ -462,17 +479,15 @@ export class Rooms {
       if (!e.reverted && !String(e.event?.type).startsWith('meta.')) state = apply(state, e.event as GameEvent);
     }
     const tok = token();
-    // A rule-set game never gets computer players back: their seats come back as open human seats.
-    const noBots = humansOnly(file.room.rules ?? {}) || humansOnly(state?.rules ?? {});
     for (let i = 0; i < RETRIES; i++) {
       const code = this.newCode();
       const ok = await this.store.importRoom({
         room: { code, name: clean(file.room.name, 40) || 'Imported game', created: Date.now(), rules: JSON.stringify(file.room.rules ?? {}) },
         seats: file.seats.map((s) => ({
           seat: s.seat, name: clean(s.name, 24), color: s.color,
-          token: s.seat === claimSeat ? tok : s.bot && !noBots ? token() : null,
+          token: s.seat === claimSeat ? tok : s.bot ? token() : null,
           admin: s.seat === claimSeat ? 1 : 0,
-          bot: !noBots && s.bot && (BOT_LEVELS as readonly string[]).includes(s.bot) ? s.bot : null,
+          bot: s.bot && (BOT_LEVELS as readonly string[]).includes(s.bot) ? s.bot : null,
         })),
         events: file.events.map((e, n) => ({ seq: n + 1, ts: e.ts, actor: e.actor, json: JSON.stringify(e.event), reverted: e.reverted ? 1 : 0, batch: e.batch ?? null })),
         chat: file.chat.map((c) => ({ ts: c.ts, seat: c.seat, text: clean(c.text, 500) })),

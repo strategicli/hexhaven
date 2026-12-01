@@ -747,12 +747,12 @@ export function chooseBotCommand(state: GameState, seat: number, level: BotLevel
 }
 
 /** First seat in `bots` (seat -> level) that has something to do, with its command. */
-export function nextBotMove(state: GameState, bots: ReadonlyMap<number, BotLevel>, rng: Rng, extra: Omit<BotOptions, 'botSeats'> = {}): { seat: number; command: Command } | null {
+export function nextBotMove(state: GameState, bots: ReadonlyMap<number, BotLevel>, rng: Rng, extra: BotOptions = {}): { seat: number; command: Command } | null {
   const botSeats = [...bots.keys()];
   // Discards and answers first, then the seat whose turn it is.
   const order = [...botSeats].sort((a, b) => Number(a === state.current) - Number(b === state.current));
   for (const seat of order) {
-    const command = chooseBotCommand(state, seat, bots.get(seat)!, rng, { ...extra, botSeats });
+    const command = chooseBotCommand(state, seat, bots.get(seat)!, rng, { botSeats, ...extra });
     if (command) return { seat, command };
   }
   return null;

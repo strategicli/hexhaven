@@ -1,4 +1,4 @@
-// Rule sets in rooms: lobby settings, and humans-only gating of computer players.
+// Rule sets in rooms: lobby settings, and computer players in rule-set games.
 
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,25 +25,26 @@ describe('rule sets in rooms', () => {
     await assert.rejects(rooms.setRules(host.code, host.token, {}), /has started/);
   });
 
-  test('computer players are refused while any rule set is on, and vice versa', async () => {
+  test('computer players can join any room, and rule sets can be switched on with computers seated', async () => {
     const rooms = new Rooms(new SqliteStore(':memory:'));
     const host = await rooms.create('Mods', 'Ann', { modules: ['fish'] });
-    await assert.rejects(rooms.addBot(host.code, host.token, 'easy'), /only know the base game/);
-    await rooms.setRules(host.code, host.token, {});
     await rooms.addBot(host.code, host.token, 'easy');
-    await assert.rejects(rooms.setRules(host.code, host.token, { modules: ['helpers'] }), /only know the base game/);
+    await rooms.setRules(host.code, host.token, { modules: ['helpers', 'sea'] });
+    await rooms.addBot(host.code, host.token, 'hard');
+    await rooms.start(host.code, host.token, 1); // starts with computers seated, no refusal
+    assert.deepEqual((await rooms.view(host.code)).state!.rules.modules, ['sea', 'helpers']);
   });
 
-  test('importing a rule-set game turns computer seats into open human seats', async () => {
+  test('a rule-set game keeps its computer seats when imported', async () => {
     const rooms = new Rooms(new SqliteStore(':memory:'));
     const host = await rooms.create('Mods', 'Ann');
     await rooms.addBot(host.code, host.token, 'easy');
-    await rooms.addBot(host.code, host.token, 'easy');
+    await rooms.addBot(host.code, host.token, 'medium');
     await rooms.start(host.code, host.token, 3);
     const file = await rooms.export(host.code);
     file.room.rules = { modules: ['oil'] };
     const imp = await rooms.import(file, 0);
     const v = await rooms.view(imp.code);
-    assert.deepEqual(v.seats.map((s) => [s.bot, s.claimed]), [[null, true], [null, false], [null, false]]);
+    assert.deepEqual(v.seats.map((s) => [s.bot, s.claimed]), [[null, true], ['easy', true], ['medium', true]]);
   });
 });

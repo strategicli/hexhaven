@@ -42,10 +42,12 @@ const { values } = parseArgs({
     'turn-cap': { type: 'string', default: '300' },
     modules: { type: 'string', default: '' }, // rule sets on in every game
     mix: { type: 'boolean', default: false }, // a random mix of rule sets per game
+    humans: { type: 'string', default: '0' }, // this many seats are played by stand-in people (Easy logic) who get trade offers from the computers
     ab: { type: 'boolean', default: false }, // A/B check: Hard with rule-set helpers vs 3 Medium that ignore them, then Hard without them vs the same
   },
 });
 const turnCap = Number(values['turn-cap']);
+const humansN = Number(values.humans);
 const fixedModules = values.modules ? (values.modules.split(',') as ModuleId[]) : [];
 for (const m of fixedModules) if (!MODULE_IDS.includes(m)) throw new Error(`unknown module ${m}`);
 const pickOne = <T>(rng: Rng, xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)];
@@ -90,9 +92,12 @@ function playGame(levels: BotLevel[], seed: number, rules: Partial<HouseRules> =
   const log: GameEvent[] = [createGameEvent({ players: levels.map((_, i) => ({ name: `Bot${i}` })), seed, rules })];
   let state = apply(null, log[0]);
   let actions = 0;
+  // Stand-in people: the last seats play Easy logic, and the computers may offer them trades (which they answer at once).
+  const humanSeats = levels.map((_, i) => i).slice(levels.length - Math.min(humansN, levels.length - 1));
+  const people = humanSeats.length ? { humanSeats, offerHumans: true, botSeats: levels.map((_, i) => i).filter((i) => !humanSeats.includes(i)) } : {};
   while (state.phase !== 'over') {
     if (state.turn > turnCap) return { winner: null, turns: state.turn, failure: values.mix ? `hit the ${turnCap}-turn cap${label}` : undefined };
-    const move = nextBotMove(state, bots, rng, { plain: new Set(plain) });
+    const move = nextBotMove(state, bots, rng, { plain: new Set(plain), ...people });
     if (!move) return { winner: null, turns: state.turn, failure: `stalled${label} (turn ${state.turn}, pending ${JSON.stringify(state.pending)}, offers ${JSON.stringify(state.offers)})` };
     const res = decide(state, { kind: 'seat', seat: move.seat }, move.command, rng);
     if (!res.ok) return { winner: null, turns: state.turn, failure: `seat ${move.seat} (${bots.get(move.seat)}) played an illegal ${JSON.stringify(move.command)}${label}: ${res.error}` };

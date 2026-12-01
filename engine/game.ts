@@ -1183,8 +1183,9 @@ export function sanitizeRoomRules(input: unknown): Partial<HouseRules> {
   if (!input || typeof input !== 'object') return {};
   const r = input as Partial<HouseRules>;
   const out: Partial<HouseRules> = {};
-  const { modules, scenario, options, boardSeeds, anyoneShuffle, botSpeed, ...base } = r;
-  if (botSpeed === 'normal' || botSpeed === 'fast' || botSpeed === 'instant') out.botSpeed = botSpeed;
+  const { modules, scenario, options, boardSeeds, anyoneShuffle, botSpeed, botOffers, ...base } = r;
+  if (botSpeed === 'slowest' || botSpeed === 'slow' || botSpeed === 'normal' || botSpeed === 'fast' || botSpeed === 'instant') out.botSpeed = botSpeed;
+  if (typeof botOffers === 'boolean') out.botOffers = botOffers;
   if (Array.isArray(boardSeeds) && boardSeeds.length === 3 && boardSeeds.every((n) => Number.isInteger(n))) out.boardSeeds = boardSeeds.map((n) => n >>> 0) as [number, number, number];
   if (anyoneShuffle === true) out.anyoneShuffle = true;
   if (Object.keys(base).length) {
