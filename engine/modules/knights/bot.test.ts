@@ -39,7 +39,7 @@ function botMove(state: GameState, seat: number, rng: Rng, withModule = true): C
 function conserved(state: GameState): string | null {
   const totals = cardTotals(state.rules, state.players.length);
   for (const r of cardKinds(state)) {
-    if (state.players.reduce((a, p) => a + p.hand[r], 0) + state.bank[r] !== totals[r]) return `${r} not conserved`;
+    if (state.players.reduce((a, p) => a + p.hand[r], 0) + state.bank[r] !== totals[r] - (r === "oil" ? (state.ext.oil?.gone ?? 0) : 0)) return `${r} not conserved`;
     if (state.bank[r] < 0 || state.players.some((p) => p.hand[r] < 0)) return `negative ${r}`;
   }
   for (const m of activeModules(state.rules)) {

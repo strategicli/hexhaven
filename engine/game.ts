@@ -18,6 +18,7 @@ import {
   isBig,
   sbpOn,
   discardLimit,
+  holdCap,
   victoryTarget,
   devPlayable,
   handTotal,
@@ -155,6 +156,8 @@ export function createGameEvent(opts: NewGameOptions): GameEvent {
   if (asked.sbpClassic !== true) delete rules.sbpClassic;
   rules.rv = RULES_VERSION; // new games get the official rule defaults
   if (scenario?.victoryPoints && asked.victoryPoints === undefined) rules.victoryPoints = scenario.victoryPoints;
+  // Oil Springs (official): 12 points, unless the room or another rule set (Keeps & Raiders 13) already chose a number.
+  else if (asked.victoryPoints === undefined && rules.victoryPoints === DEFAULT_RULES.victoryPoints && on.some((m) => m.id === 'oil') && asked.options?.['oil.officialOil'] !== false) rules.victoryPoints = 12;
   let board = scenario ? boardFromScenario(scenario) : generateBaseBoard(seed, { balancedSixEight: rules.balancedSixEight, seeds: fixed, big: isBig(count), classicHarbors: rules.classicHarbors56 });
   // Module boards use their own stream so the base layout for a seed never changes.
   const rng = makeRng((seed ^ 0x9e3779b9) >>> 0);
@@ -421,7 +424,10 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
       if (!pr) return fail('Nobody to steal from');
       if (!pr.victims.includes(cmd.victim)) return fail("You can't steal from that player");
       if (handTotal(state.players[cmd.victim].hand) === 0) return ok({ type: 'promptCleared', seat: me, kind: 'steal' });
-      return ok({ type: 'stolen', seat: me, victim: cmd.victim, card: pick<Resource>(rng, state.players[cmd.victim].hand) });
+      // A card the thief may not hold (oil past its cap) stays with the victim; if that is all they have, nothing is taken.
+      const takeable = Object.fromEntries(Object.entries(state.players[cmd.victim].hand).filter(([k, c]) => c > 0 && !(holdCap(state, me, k) !== null && p.hand[k] >= holdCap(state, me, k)!)));
+      if (handTotal(takeable) === 0) return ok({ type: 'promptCleared', seat: me, kind: 'steal' });
+      return ok({ type: 'stolen', seat: me, victim: cmd.victim, card: pick<Resource>(rng, takeable) });
     }
 
     // ---- building ----
@@ -487,9 +493,17 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
         return ok({ type: 'devPlayed', seat: me, card, resources: picks });
       }
       if (cmd.type === 'playMonopoly') {
-        if (!isResource(cmd.resource)) return fail('Unknown resource');
+        const cap = holdCap(state, me, cmd.resource);
+        if (!isResource(cmd.resource) && cap === null) return fail('Unknown resource');
         const taken: Record<number, number> = {};
-        for (const o of state.players) if (o.seat !== me && o.hand[cmd.resource] > 0) taken[o.seat] = o.hand[cmd.resource];
+        // Next player first, clockwise; a capped card (oil) is taken from each player in turn until the cap is reached.
+        let room = cap === null ? Infinity : cap - p.hand[cmd.resource];
+        for (let i = 1; i < n && room > 0; i++) {
+          const o = state.players[(me + i) % n];
+          const k = Math.min(o.hand[cmd.resource] ?? 0, room);
+          if (k > 0) taken[o.seat] = k;
+          room -= k;
+        }
         return ok({ type: 'devPlayed', seat: me, card, resource: cmd.resource, taken });
       }
       return ok({ type: 'devPlayed', seat: me, card });
@@ -1067,7 +1081,7 @@ function baseLegal(state: GameState, seat: number): Command[] {
       if (handTotal(state.bank) === 1) for (const a of avail) out.push({ type: 'playYearOfPlenty', resources: [a] });
       else for (const a of avail) for (const b of avail) if (a <= b && (a !== b || state.bank[a] >= 2)) out.push({ type: 'playYearOfPlenty', resources: [a, b] });
     }
-    if (dev('monopoly')) for (const resource of RESOURCES) out.push({ type: 'playMonopoly', resource });
+    if (dev('monopoly')) for (const resource of [...RESOURCES, ...cardKinds(state).filter((k) => holdCap(state, seat, k) !== null)]) out.push({ type: 'playMonopoly', resource: resource as Resource });
   };
   if (!state.hasRolled) {
     out.push({ type: 'roll' });

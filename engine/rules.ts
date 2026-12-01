@@ -199,6 +199,13 @@ export function victoryTarget(state: GameState, seat: number): number {
   return t;
 }
 
+/** Most of module card `card` `seat` may hold, or null when uncapped (oil: 4, or 6 with 5-6 players). */
+export function holdCap(state: GameState, seat: number, card: string): number | null {
+  let cap: number | null = null;
+  for (const m of mods(state)) if (m.holdCap) cap = m.holdCap(state, seat, card) ?? cap;
+  return cap;
+}
+
 /** Cards `seat` may keep when a 7 is rolled. */
 export function discardLimit(state: GameState, seat: number): number {
   let n = state.rules.discardLimit;

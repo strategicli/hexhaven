@@ -56,7 +56,7 @@ function check(state: GameState, ctx: string): void {
   const totals = cardTotals(state.rules, state.players.length);
   for (const r of cardKinds(state)) {
     const held = state.players.reduce((a, p) => a + p.hand[r], 0);
-    if (held + state.bank[r] !== totals[r]) throw new Error(`${ctx}: ${r} not conserved`);
+    if (held + state.bank[r] !== totals[r] - (r === "oil" ? (state.ext.oil?.gone ?? 0) : 0)) throw new Error(`${ctx}: ${r} not conserved`);
     if (state.bank[r] < 0 || state.players.some((p) => p.hand[r] < 0)) throw new Error(`${ctx}: negative ${r}`);
   }
   for (const m of activeModules(state.rules)) {
