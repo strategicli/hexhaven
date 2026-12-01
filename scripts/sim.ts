@@ -98,7 +98,7 @@ function check(state: GameState, log: GameEvent[], ctx: string): void {
   const deck = expectedDeck(state);
   for (const r of cardKinds(state)) {
     const held = state.players.reduce((a, p) => a + p.hand[r], 0);
-    if (held + state.bank[r] !== totals[r]) throw new Error(`${ctx}: ${r} not conserved`);
+    if (held + state.bank[r] !== totals[r] - (r === "oil" ? (state.ext.oil?.gone ?? 0) : 0)) throw new Error(`${ctx}: ${r} not conserved`);
     if (state.bank[r] < 0 || state.players.some((p) => p.hand[r] < 0)) throw new Error(`${ctx}: negative ${r}`);
   }
   for (const m of activeModules(state.rules)) {
@@ -139,7 +139,7 @@ function checkEnd(state: GameState, ctx: string): void {
   if (state.current < 0 || state.current >= state.players.length) throw new Error(`${ctx}: bad current seat`);
   if (state.phase === 'over') {
     if (state.winner === null || state.winner === undefined) throw new Error(`${ctx}: over without a winner`);
-    if (victoryPoints(state, state.winner, { includeHidden: true }) < victoryTarget(state, state.winner)) throw new Error(`${ctx}: winner has too few VP`);
+    if (!((state.ext.oil?.destroyed?.length ?? 0) >= (state.players.length >= 5 ? 8 : 5)) && victoryPoints(state, state.winner, { includeHidden: true }) < victoryTarget(state, state.winner)) throw new Error(`${ctx}: winner has too few VP`);
   }
 }
 

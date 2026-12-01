@@ -123,6 +123,8 @@ export interface RulesModule {
    * ignore 3:1 harbors and trade 4:1, or 2:1 with the trading house). Modules run in registry order.
    */
   tradeRatio?(state: GameState, seat: number, card: string, best: number): number;
+  /** Most of module card `card` that `seat` may hold (null = no cap). A robber steal or Monopoly never takes a hand past it; the rest stays with the victim. */
+  holdCap?(state: GameState, seat: number, card: string): number | null;
   /** Cards `seat` may hold on a 7 without discarding (knights: +2 per city wall). Gets the current limit. */
   discardLimit?(state: GameState, seat: number, limit: number): number;
 

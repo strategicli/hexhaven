@@ -2,7 +2,7 @@
 
 import { useState } from 'preact/hooks';
 import { RESOURCES, type GameState, type ModCommand } from '../../../engine/index.ts';
-import { disasterAt, maxReserve, officialOil, oilCap, type OilState } from '../../../engine/modules/oil/index.ts';
+import { destroyedOf, disasterAt, maxReserve, officialOil, oilCap, trackLength, type OilState } from '../../../engine/modules/oil/index.ts';
 import { Err, ICON, LABEL, useRun } from '../util.tsx';
 import type { BoardLayerProps, ViewProps, WebModule } from './api.ts';
 
@@ -25,8 +25,9 @@ function Wells({ state, center, size }: BoardLayerProps) {
 const Pollution = ({ state }: { state: GameState }) => {
   const p = ox(state).pollution;
   return (
-    <span title={`Pollution ${p} of ${disasterAt(state)}: at ${disasterAt(state)} a well floods`} data-testid="oil-pollution">
+    <span title={`Pollution ${p} of ${disasterAt(state)}: at ${disasterAt(state)} a disaster strikes`} data-testid="oil-pollution">
       ☣️ Pollution {'●'.repeat(p)}{'○'.repeat(disasterAt(state) - p)}
+      {officialOil(state) && <> · 🌊 Disaster track {destroyedOf(state).length} of {trackLength(state)}</>}
     </span>
   );
 };
@@ -49,6 +50,8 @@ function Panel({ state, me, legal, send }: ViewProps) {
   const order = (a: string[]) => [...a].sort((p, q) => RESOURCES.indexOf(p as never) - RESOURCES.indexOf(q as never));
   const refine = legal.find((c) => c.type === 'oil.refine' && pick.length === 2 && order(pick).join() === (mod(c).resources as string[]).join());
   const lock = legal.find((c) => c.type === 'oil.lock');
+  const metros = legal.filter((c) => c.type === 'oil.metropolis');
+  const mine = Object.entries(x.metros ?? {}).filter(([, o]) => o === me).length;
   return (
     <div class="box" data-testid="oil-panel">
       <p><b>🛢️ Oil: {state.players[me].hand.oil}</b> <span class="small"><Pollution state={state} /></span></p>
@@ -67,6 +70,17 @@ function Panel({ state, me, legal, send }: ViewProps) {
       <div class="chips">
         <button class="chip good" data-testid="oil-lock" disabled={!lock} onClick={() => run(() => send(lock!))}>{officialOil(state) ? 'Sequester' : 'Lock away'}</button>
       </div>
+      {officialOil(state) && (
+        <>
+          <p class="small">Metropolis: upgrade one of your cities for 1 brick, 1 grain, 1 ore and 2 oil. It is worth 3 points, pays 3 cards, and floods cannot touch it{mine ? ` (you have ${mine})` : ''}.</p>
+          <div class="chips">
+            {metros.map((c, i) => (
+              <button key={i} class="chip good" data-testid="oil-metropolis" onClick={() => run(() => send(c))}>Metropolis{metros.length > 1 ? ` ${i + 1}` : ''}</button>
+            ))}
+            {!metros.length && <button class="chip" data-testid="oil-metropolis" disabled>Metropolis</button>}
+          </div>
+        </>
+      )}
       <Err text={err} />
     </div>
   );

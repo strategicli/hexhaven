@@ -31,11 +31,11 @@ Brandon's call: the official rule is the default for 10 rules (plus raider city 
 | 7 | Gold River | done (see below) | bridge 3 coins, poorest -2 at once, coins tradeable and buyable / `river.bridgeCoins`, `river.poorestPenalty`, `river.penaltyLater`, `river.coinTrading` |
 | 8 | Caravans | done | open bids in turn, every bidder pays, top bidder lays the camel / `caravan.openVote` off |
 | 9 | Fisherfolk | done | 7-token cap, whole-token payment, short supply pays nobody, setup fish / `fish.officialFish` off |
-| 10 | Oil Wells | **partial** | 3/4 wells, 15/21 oil, hold cap 4/6, same-kind refine, flood at 5, sequestering and Champion / `oil.officialOil` off |
+| 10 | Oil Wells | **official** (wells sit on numbered land, not the desert) | 3/4 wells, 15/21 oil, hold cap 4/6 incl. steals and Monopoly, same-kind refine, metropolis, dice-rolled flood and disaster track (game ends, Champion wins), sequestering, 12 points / `oil.officialOil` off |
 | - | Raider city loss | done | city becomes a settlement even with none left; the settlement must be upgraded first / `knights.cityRemoved` |
 
 Known gaps (small, listed so nothing is a surprise):
-- **Oil Springs is only partly official.** Not built: the oil metropolis upgrade (1 brick, grain, ore and 2 oil, 3 points), the dice-rolled coastal flood and the disaster track that ends the game, the 12-point win, oil springs on the desert, and the hold cap on stealing and monopoly. Sequestered oil returns to the bank (the real game removes it) so card totals stay conserved.
+- **Oil Springs gaps.** Oil springs are placed on numbered land, not on the desert; the disaster resolves the moment the fifth oil is used (the real game: end of turn); sequestered oil returns to the bank instead of leaving the game; Year of Plenty cannot name oil; with no Champion at the end the points leader wins. See docs/EXPANSIONS.md OIL-24 to OIL-27.
 - **Knights and ships:** a ship may not leave if that would cut off a knight; moving it elsewhere is not re-checked. A knight beside the pirate may chase it but the mover may then move the robber instead (no forced choice).
 - **Gold River:** a city upgrade on a river corner still pays a coin (the official rule pays none); the 3-bridge limit is not enforced.
 - **Caravans:** the official negotiation between bidders is replaced by "highest total wins the trail, top bidder on it lays the camel".

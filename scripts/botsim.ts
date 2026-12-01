@@ -61,7 +61,7 @@ function check(state: GameState, ctx: string): void {
   const totals = cardTotals(state.rules, state.players.length);
   for (const r of cardKinds(state)) {
     const held = state.players.reduce((a, p) => a + p.hand[r], 0);
-    if (held + state.bank[r] !== totals[r]) throw new Error(`${ctx}: ${r} not conserved`);
+    if (held + state.bank[r] !== totals[r] - (r === "oil" ? (state.ext.oil?.gone ?? 0) : 0)) throw new Error(`${ctx}: ${r} not conserved`);
     if (state.bank[r] < 0 || state.players.some((p) => p.hand[r] < 0)) throw new Error(`${ctx}: negative ${r}`);
   }
   for (const m of activeModules(state.rules)) {
@@ -73,7 +73,7 @@ function check(state: GameState, ctx: string): void {
     const sideways = ((state.ext.knights as { sideways?: string[] } | undefined)?.sideways ?? []).filter((v) => state.buildings[v]?.owner === p.seat).length;
     if (c.road > limits(state).road || c.settlement > limits(state).settlement + sideways || c.city > limits(state).city) throw new Error(`${ctx}: piece limit broken`);
   }
-  if (state.phase === 'over' && victoryPoints(state, state.winner!, { includeHidden: true }) < victoryTarget(state, state.winner!)) throw new Error(`${ctx}: winner has too few VP`);
+  if (state.phase === 'over' && !((state.ext.oil?.destroyed?.length ?? 0) >= (state.players.length >= 5 ? 8 : 5)) && victoryPoints(state, state.winner!, { includeHidden: true }) < victoryTarget(state, state.winner!)) throw new Error(`${ctx}: winner has too few VP`);
 }
 
 interface Result {

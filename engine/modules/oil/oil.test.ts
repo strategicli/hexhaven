@@ -286,3 +286,191 @@ test('fuzz: random play keeps oil conserved, pollution below 6, and replays iden
   }
 });
 
+
+// ---- Oil Springs official items: metropolis, disaster track, 12 points, hold cap ----
+
+const OFFICIAL = { options: { 'oil.officialOil': true, 'oil.disasterAt': 5, 'oil.maxRefines': 5 } };
+/** A random source that returns these values in turn (then 0). */
+const seq = (...v: number[]) => { let i = 0; return () => v[i++] ?? 0; };
+/** The value that makes a six-sided die show `n`. */
+const face = (n: number) => (n - 0.5) / 6;
+const dice = (total: number) => { const a = Math.min(6, total - 1); return [face(a), face(total - a)]; };
+const give = (g: G, who: number, hand: Record<string, number>) => { for (const [k, n] of Object.entries(hand)) { g.state.players[who].hand[k] += n; g.state.bank[k] -= n; } };
+/** Official game, seat 0 has rolled, pollution at `p`, seat 0 holds exactly 1 oil. */
+function official(p = 0, rules: Record<string, unknown> = OFFICIAL): G {
+  const g = ready(rules);
+  ox(g).pollution = p;
+  giveOil(g, 0, 1);
+  return g;
+}
+const coast = (g: G, nth = 0) => Object.entries(g.state.board.vertices).filter(([, v]) => v.hexes.length < 3).map(([k]) => k)[nth];
+const lone = (g: G) => g.state.board.hexes.find((h) => h.number && h.number !== 7 && g.state.board.hexes.find((x) => x.number === h.number) === h && !wells(g).includes(h.id))!;
+const feed = (g: G, events: GameEvent[]) => { for (const e of events) { g.state = apply(g.state, e); g.log.push(e); } };
+
+test('OIL-24 official: a metropolis costs 1 brick, grain, ore and 2 oil, is worth 3 points, and counts toward pollution', () => {
+  const g = official();
+  const v = corner(g, wells(g)[0]);
+  g.state.buildings[v] = { kind: 'city', owner: 0 };
+  giveOil(g, 0, 2);
+  give(g, 0, { brick: 1, grain: 1, ore: 1 });
+  const before = victoryPoints(g.state, 0);
+  refused(g, 1, { type: 'oil.metropolis', vertex: v } as Command, /Not your turn/);
+  run(g, seat(0), { type: 'oil.metropolis', vertex: v } as Command);
+  assert.equal(victoryPoints(g.state, 0), before + 1, 'city 2 becomes 3');
+  assert.equal(g.state.players[0].hand.oil, 0);
+  assert.equal(g.state.players[0].hand.ore, 0);
+  assert.equal(ox(g).pollution, 2);
+  refused(g, 0, { type: 'oil.metropolis', vertex: v } as Command, /already a metropolis|costs/);
+});
+
+test('OIL-24 official: a metropolis needs your own city and pollution room', () => {
+  const g = official(4);
+  const v = corner(g, wells(g)[0]);
+  g.state.buildings[v] = { kind: 'settlement', owner: 0 };
+  giveOil(g, 0, 2);
+  give(g, 0, { brick: 1, grain: 1, ore: 1 });
+  refused(g, 0, { type: 'oil.metropolis', vertex: v } as Command, /your cities/);
+  g.state.buildings[v] = { kind: 'city', owner: 0 };
+  refused(g, 0, { type: 'oil.metropolis', vertex: v } as Command, /past the limit/);
+  ox(g).pollution = 0;
+  run(g, seat(0), { type: 'oil.metropolis', vertex: v } as Command);
+  assert.deepEqual(ox(g).metros, { [v]: 0 });
+});
+
+test('OIL-24 official: a metropolis on a well pays 3 oil and 3 of the tile card', () => {
+  const g = official();
+  const hex = hexOf(g, wells(g)[0]);
+  const v = corner(g, hex.id);
+  g.state.buildings[v] = { kind: 'city', owner: 1 };
+  ox(g).metros = { [v]: 1 };
+  g.state.board = { ...g.state.board, robber: 'none' };
+  const res = { hills: 'brick', forest: 'lumber', pasture: 'wool', fields: 'grain', mountains: 'ore' }[hex.terrain as string] as string;
+  const had = g.state.players[1].hand[res];
+  const hadOil = g.state.players[1].hand.oil;
+  run(g, seat(0), { type: 'endTurn' });
+  rollTo(g, hex.number!);
+  assert.equal(g.state.players[1].hand[res] - had, 3);
+  assert.equal(g.state.players[1].hand.oil - hadOil, 3);
+});
+
+test('OIL-24 off (old rules): no metropolis command', () => {
+  const g = ready();
+  const v = corner(g, wells(g)[0]);
+  g.state.buildings[v] = { kind: 'city', owner: 0 };
+  refused(g, 0, { type: 'oil.metropolis', vertex: v } as Command, /Oil Springs rules/);
+  assert.ok(!legalCommands(g.state, 0).some((c) => c.type === 'oil.metropolis'));
+});
+
+test('OIL-25 official: pollution 5 rolls the dice; a 7 floods the coast but spares metropolises', () => {
+  const g = official(4);
+  const a = coast(g, 0), b = coast(g, 5), c = coast(g, 10);
+  g.state.buildings[a] = { kind: 'settlement', owner: 1 };
+  g.state.buildings[b] = { kind: 'city', owner: 2 };
+  g.state.buildings[c] = { kind: 'city', owner: 0 };
+  ox(g).metros = { [c]: 0 };
+  const res = decide(g.state, seat(0), { type: 'oil.refine', resources: ['ore', 'ore'] }, seq(...dice(7)));
+  assert.ok(res.ok);
+  if (!res.ok) return;
+  const saved = JSON.parse(JSON.stringify(res.events)) as GameEvent[];
+  const after = saved.reduce((s, e) => apply(s, e), structuredClone(g.state));
+  assert.equal(after.buildings[a], undefined, 'a coastal settlement is removed');
+  assert.deepEqual(after.buildings[b], { kind: 'settlement', owner: 2 }, 'a coastal city falls back');
+  assert.deepEqual(after.buildings[c], { kind: 'city', owner: 0 }, 'a metropolis is safe');
+  assert.equal(after.ext.oil.pollution, 0);
+  assert.equal(after.phase, 'main');
+});
+
+test('OIL-25 official: another number removes that tile number for good, and no oil can be used after the disaster that turn', () => {
+  const g = official(4);
+  const hex = lone(g);
+  const res = decide(g.state, seat(0), { type: 'oil.refine', resources: ['ore', 'ore'] }, seq(...dice(hex.number!), 0));
+  assert.ok(res.ok);
+  if (!res.ok) return;
+  feed(g, res.events);
+  assert.equal(hexOf(g, hex.id).number, null);
+  assert.deepEqual(ox(g).destroyed, [hex.id]);
+  giveOil(g, 0, 1);
+  refused(g, 0, { type: 'oil.refine', resources: ['ore', 'ore'] }, /disaster ended/);
+  assert.deepEqual(replay(g.log)!.board.hexes, g.state.board.hexes);
+});
+
+test('OIL-25 official: a hit on a well removes 3 oil from the supply for good', () => {
+  const g = official(4);
+  const hex = hexOf(g, wells(g)[0]);
+  const bank = g.state.bank.oil;
+  const res = decide(g.state, seat(0), { type: 'oil.refine', resources: ['ore', 'ore'] }, seq(...dice(hex.number!), 0));
+  assert.ok(res.ok);
+  if (!res.ok) return;
+  feed(g, res.events);
+  assert.equal(g.state.bank.oil, bank + 1 - 3);
+  assert.equal(ox(g).gone, 3);
+  assert.equal(hexOf(g, hex.id).number, hex.number, 'the well keeps its number');
+});
+
+test('OIL-25 official: the fifth destroyed tile ends the game and the Champion wins', () => {
+  const g = official(4);
+  const hex = lone(g);
+  ox(g).destroyed = ['a', 'b', 'c', 'd'];
+  ox(g).champion = 2;
+  const res = decide(g.state, seat(0), { type: 'oil.refine', resources: ['ore', 'ore'] }, seq(...dice(hex.number!), 0));
+  assert.ok(res.ok);
+  if (!res.ok) return;
+  assert.equal(res.events.at(-1)!.type, 'won');
+  feed(g, res.events);
+  assert.equal(g.state.phase, 'over');
+  assert.equal(g.state.winner, 2);
+});
+
+test('OIL-25 off (old rules): pollution 6 floods a well with no dice, tiles are never destroyed', () => {
+  const g = ready();
+  ox(g).pollution = 5;
+  giveOil(g, 0, 1);
+  const [e] = run(g, seat(0), { type: 'oil.refine', resources: ['ore', 'grain'] }) as ModEvent[];
+  assert.equal(e.pollution, 0);
+  assert.equal((e.disaster as { dice?: unknown } | undefined)?.dice, undefined);
+  assert.deepEqual(ox(g).destroyed ?? [], []);
+});
+
+test('OIL-27 official: 12 points by default, a room setting or Keeps & Raiders wins, off keeps 10', () => {
+  const mk = (rules: Record<string, unknown>) => (createGameEvent({ players: [{ name: 'A' }, { name: 'B' }, { name: 'C' }], seed: 3, rules: { modules: ['oil'], ...rules } }) as unknown as { rules: { victoryPoints: number } }).rules.victoryPoints;
+  assert.equal(mk({}), 12);
+  assert.equal(mk({ victoryPoints: 8 }), 8);
+  assert.equal(mk({ options: { 'oil.officialOil': false } }), 10);
+  assert.equal(mk({ modules: ['knights', 'oil'] }), 13);
+  const old = createGameEvent({ players: [{ name: 'A' }, { name: 'B' }], seed: 3, rules: { modules: ['oil'], options: { ...LEGACY_DEFAULTS } } }) as unknown as { rules: { victoryPoints: number } };
+  assert.equal(old.rules.victoryPoints, 10, 'a game made with the old rules keeps 10');
+});
+
+test('OIL-26 official: a steal or Monopoly never takes a hand past 4 oil; the rest stays with the victim', () => {
+  const g = official();
+  giveOil(g, 0, 2);
+  giveOil(g, 1, 3);
+  giveOil(g, 2, 3);
+  g.state.players[0].dev.monopoly = 1;
+  run(g, seat(0), { type: 'playMonopoly', resource: 'oil' } as unknown as Command);
+  assert.equal(g.state.players[0].hand.oil, 4);
+  assert.equal(g.state.players[1].hand.oil, 1, 'the next player in turn is taken from first');
+  assert.equal(g.state.players[2].hand.oil, 3);
+  const h1 = g.state.players[1].hand;
+  for (const k of ['brick', 'lumber', 'wool', 'grain', 'ore']) h1[k] = 0;
+  g.state.pending.push({ kind: 'steal', seat: 0, victims: [1] } as GameState['pending'][number]);
+  const [e] = run(g, seat(0), { type: 'steal', victim: 1 } as Command);
+  assert.notEqual(e.type, 'stolen', 'only oil to take, and the thief is full');
+  assert.equal(g.state.players[0].hand.oil, 4);
+  g.state.players[1].hand.wool = 1;
+  g.state.pending.push({ kind: 'steal', seat: 0, victims: [1] } as GameState['pending'][number]);
+  const [s] = run(g, seat(0), { type: 'steal', victim: 1 } as Command) as ModEvent[];
+  assert.equal(s.card, 'wool');
+});
+
+test('OIL-26 off (old rules): Monopoly cannot name oil and a steal may take it', () => {
+  const g = ready();
+  giveOil(g, 0, 4);
+  giveOil(g, 1, 1);
+  for (const k of ['brick', 'lumber', 'wool', 'grain', 'ore']) g.state.players[1].hand[k] = 0;
+  g.state.players[0].dev.monopoly = 1;
+  refused(g, 0, { type: 'playMonopoly', resource: 'oil' } as unknown as Command, /Unknown resource/);
+  g.state.pending.push({ kind: 'steal', seat: 0, victims: [1] } as GameState['pending'][number]);
+  const [s] = run(g, seat(0), { type: 'steal', victim: 1 } as Command) as ModEvent[];
+  assert.equal(s.card, 'oil');
+});
