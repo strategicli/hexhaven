@@ -6,7 +6,7 @@ import { victoryPoints } from '../../rules.ts';
 import type { GameEvent } from '../../types.ts';
 import { addCoins, coinsOn } from '../coins.ts';
 import { fail, type RulesModule } from '../api.ts';
-import { bankResources, gotFromRoll, owedGold, pickApply, pickDecide, pickLegal, waitsForEarlierStage } from '../consolation/pick.ts';
+import { bankResources, gotFromRoll, owedGold, pickApply, pickDecide, pickLegal, waitsForEarlierStage, sinkPicks } from '../consolation/pick.ts';
 
 export const charity: RulesModule = {
   id: 'charity',
@@ -20,6 +20,7 @@ export const charity: RulesModule = {
 
   after(s, e) {
     if (e.type === 'rolled') s.ext.charity = { total: e.dice.total, got: gotFromRoll(e.gains) };
+    sinkPicks(s);
   },
 
   guard(state, _seat, cmd) {

@@ -6,6 +6,7 @@
 //                       [--mix]                   every game uses a random mix of rule sets
 // Rule-set games also run each module's check() invariant and pick module commands often.
 
+import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import {
   apply,
@@ -50,6 +51,8 @@ const { values } = parseArgs({
     'replay-every': { type: 'string', default: '40' },
     modules: { type: 'string', default: '' },
     mix: { type: 'boolean', default: false },
+    'max-failures': { type: 'string', default: '3' },
+    only: { type: 'string', default: '' }, // debug: play just this game number (writes _sim-fail.json on failure)
   },
 });
 const fixedModules = values.modules ? (values.modules.split(',') as ModuleId[]) : [];
@@ -194,6 +197,7 @@ let cur: () => GameState = () => {
 
 for (let g = 0; g < games; g++) {
   const rng = makeRng(Math.floor(master() * 2 ** 32));
+  if (values.only && Number(values.only) !== g) continue;
   const rules: Partial<HouseRules> = {};
   const modules = values.mix ? MODULE_IDS.filter(() => rng() < 0.3) : fixedModules;
   if (modules.length) rules.modules = modules;
@@ -277,7 +281,8 @@ for (let g = 0; g < games; g++) {
   } catch (e) {
     failures++;
     console.error(`INVARIANT FAILURE in game ${g}:`, e instanceof Error ? e.message : e);
-    if (failures >= 3) break;
+    if (values.only) writeFileSync('_sim-fail.json', JSON.stringify({ state, log }, null, 1));
+    if (failures >= Number(values['max-failures'])) break;
   }
 }
 

@@ -13,3 +13,4 @@ data/
 test-results/
 test-results-shots/
 playwright-report/
+_sim-fail.json

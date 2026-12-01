@@ -541,7 +541,7 @@ test('Inventor swaps two allowed number tokens', () => {
 test('Apothecary: the next city this turn costs 2 ore + 1 grain', () => {
   let s = play(withCard('apothecary', { ore: 2, grain: 1 }), 'apothecary');
   const v = homeOf(s, 0)!;
-  s = run(s, 0, { type: 'knights.cheapCity', vertex: v });
+  s = run(s, 0, { type: 'placeCity', vertex: v });
   assert.equal(s.buildings[v].kind, 'city');
   assert.equal(s.players[0].hand.ore + s.players[0].hand.grain, 0);
   assert.equal(ks(s).turnFx.apothecary, false);

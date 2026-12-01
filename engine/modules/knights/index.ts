@@ -3,7 +3,7 @@
 
 import type { Command, DecideResult, GameEvent, GameState, Hand, ModPending } from '../../types.ts';
 import { RESOURCES, TERRAIN_RESOURCE } from '../../types.ts';
-import { canAfford } from '../../rules.ts';
+import { canAfford, costOf } from '../../rules.ts';
 import { shuffle } from '../../rng.ts';
 import { fail, isOn, needFree, ok, type RulesModule } from '../api.ts';
 import { CARDS, deckList } from './progress.ts';
@@ -15,7 +15,7 @@ import {
   COMMODITIES, MAX_WALLS, TERRAIN_COMMODITY, TRACKS, TRACK_COMMODITY, TRACK_NAME, ABILITY_NAME, WALL_COST,
   citiesOf, hexById, ks, metroEligible, moduleVp, wallSpots, mine, dropPrompt as drop, sample, type KState, type Track,
 } from './state.ts';
-import { answerApply, answerDecide, cardsDescribe, cardsLegal, playApply, playDecide } from './cards.ts';
+import { CHEAP_CITY, answerApply, answerDecide, cardsDescribe, cardsLegal, playApply, playDecide } from './cards.ts';
 
 const DEV_COMMANDS = new Set(['buyDevCard', 'playKnight', 'playRoadBuilding', 'playYearOfPlenty', 'playMonopoly']);
 const isTrack = (t: unknown): t is Track => (TRACKS as readonly unknown[]).includes(t);
@@ -183,7 +183,7 @@ export const knights: RulesModule = {
         if (!fp) {
           const bad = needFree(state, seat);
           if (bad) return fail(bad);
-          if (!canAfford(hand, KNIGHT_COST)) return fail('A knight costs 1 wool + 1 ore');
+          if (!canAfford(hand, costOf(state, seat, 'knights.knight', KNIGHT_COST))) return fail('A knight costs 1 wool + 1 ore');
         }
         if (knightCount(state, seat, level) >= KNIGHTS_PER_LEVEL) return fail(`You already have ${KNIGHTS_PER_LEVEL} knights of that level`);
         if (!knightSpots(state, seat).includes(c.vertex)) return fail('Knights go on an empty corner next to your road');
@@ -194,7 +194,7 @@ export const knights: RulesModule = {
         if (!fp) {
           const bad = needFree(state, seat);
           if (bad) return fail(bad);
-          if (!canAfford(hand, KNIGHT_COST)) return fail('Promoting costs 1 wool + 1 ore');
+          if (!canAfford(hand, costOf(state, seat, 'knights.promote', KNIGHT_COST))) return fail('Promoting costs 1 wool + 1 ore');
         }
         if (!canPromote(state, seat, c.vertex)) {
           return fail(k.knights[c.vertex]?.level === 2 && k.levels[seat].politics < 3 ? 'Mighty knights need the fortress (Politics level 3)' : "You can't promote that knight");
@@ -296,13 +296,13 @@ export const knights: RulesModule = {
       }
       case 'knights.knightBuilt':
         k.knights[ev.vertex] = { owner: ev.seat, level: ev.level, active: false, fresh: true };
-        if (!ev.free) pay(s, ev.seat, KNIGHT_COST);
+        if (!ev.free) pay(s, ev.seat, costOf(s, ev.seat, 'knights.knight', KNIGHT_COST));
         else useFree(s, ev.seat, 'knights.freeKnight');
         refreshLongestRoad(s);
         break;
       case 'knights.knightPromoted':
         Object.assign(k.knights[ev.vertex], { level: ev.level, fresh: true });
-        if (!ev.free) pay(s, ev.seat, KNIGHT_COST);
+        if (!ev.free) pay(s, ev.seat, costOf(s, ev.seat, 'knights.promote', KNIGHT_COST));
         else useFree(s, ev.seat, 'knights.freePromote');
         break;
       case 'knights.knightActivated':
@@ -376,6 +376,7 @@ export const knights: RulesModule = {
       k.turnFx = {};
       for (const kn of Object.values(k.knights)) kn.fresh = false;
     }
+    if (e.type === 'cityBuilt' && e.seat === s.current) k.turnFx.apothecary = false; // the discount is used up
     if (e.type === 'rolled') {
       k.alchemy = null;
       k.dry = s.players.map((p) => p.seat).filter((seat) => !Object.values(e.gains[seat] ?? {}).some((n) => n > 0));
@@ -389,6 +390,9 @@ export const knights: RulesModule = {
       if (m?.vertex && !(s.buildings[m.vertex]?.kind === 'city' && s.buildings[m.vertex].owner === m.seat)) k.metro[t] = null;
     }
   },
+
+  // Apothecary: the next city this turn costs 2 ore + 1 grain.
+  cost: (state, seat, kind, cost) => (kind === 'city' && seat === state.current && ks(state).turnFx.apothecary ? CHEAP_CITY : cost),
 
   // KNT-41: the red die is the second number die; the event die is rolled with them.
   dice(state, dice, rng) {
@@ -427,10 +431,10 @@ export const knights: RulesModule = {
     const hand = state.players[seat].hand;
     if (canAfford(hand, WALL_COST)) for (const vertex of wallSpots(state, seat)) out.push({ type: 'knights.buildWall', vertex });
     for (const track of TRACKS) if (!improveOk(state, seat, track)) out.push({ type: 'knights.improve', track });
-    if (canAfford(hand, KNIGHT_COST)) {
-      if (knightCount(state, seat, 1) < KNIGHTS_PER_LEVEL) for (const vertex of knightSpots(state, seat)) out.push({ type: 'knights.buildKnight', vertex });
-      for (const vertex of promotable(state, seat)) out.push({ type: 'knights.promote', vertex });
+    if (canAfford(hand, costOf(state, seat, 'knights.knight', KNIGHT_COST)) && knightCount(state, seat, 1) < KNIGHTS_PER_LEVEL) {
+      for (const vertex of knightSpots(state, seat)) out.push({ type: 'knights.buildKnight', vertex });
     }
+    if (canAfford(hand, costOf(state, seat, 'knights.promote', KNIGHT_COST))) for (const vertex of promotable(state, seat)) out.push({ type: 'knights.promote', vertex });
     if (canAfford(hand, ACTIVATE_COST)) for (const [vertex, kn] of Object.entries(k.knights)) if (kn.owner === seat && !kn.active) out.push({ type: 'knights.activate', vertex });
     const moves: Command[] = [];
     for (const from of readyKnights(state, seat)) {

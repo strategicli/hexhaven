@@ -50,3 +50,13 @@ export function gotFromRoll(gains: Record<number, Record<string, number>>): Reco
 export const owedGold = (state: GameState, seat: number): boolean => state.pending.some((p) => p.seat === seat && /^sea\.gold/.test(p.kind));
 
 export { fail };
+
+/**
+ * Keep catch-up picks behind any prompt they wait for (a raider card draw pushed after them,
+ * say), so the first open prompt can always be answered. Runs in both modules' `after`.
+ */
+export function sinkPicks(s: GameState): void {
+  if (!waitsForEarlierStage(s)) return;
+  const pick = (p: { kind: string }) => /^(consolation|charity)\./.test(p.kind);
+  s.pending = [...s.pending.filter((p) => !pick(p)), ...s.pending.filter(pick)];
+}

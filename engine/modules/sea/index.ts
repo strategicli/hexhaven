@@ -7,7 +7,7 @@
 
 import { boardFromScenario, buildGraph } from '../../board.ts';
 import { shuffle } from '../../rng.ts';
-import { canAfford, longestRoadLength, setupSeat, victoryPoints } from '../../rules.ts';
+import { advanceSetup, canAfford, costOf, refreshLongestRoad, useFreeRoad, victoryPoints } from '../../rules.ts';
 import { SCENARIOS } from '../../scenarios/index.ts';
 import { RESOURCES, TERRAIN_RESOURCE, type Board, type Command, type GameEvent, type GameState, type Hand, type Resource } from '../../types.ts';
 import { dropPending, fail, myPending, needFree, ok, type RulesModule } from '../api.ts';
@@ -58,8 +58,13 @@ function claimableIsland(state: GameState, vertex: string): string[] | null {
   return touching.length ? list[of.get(touching[0])!] : null;
 }
 
+/** Is `seat` answering its own free-roads prompt now (so a ship costs nothing)? */
+function freeRoadPrompt(state: GameState, seat: number): boolean {
+  return state.phase === 'main' && seat === state.current && state.pending[0]?.kind === 'roadBuilding' && state.pending[0].seat === seat;
+}
+
 /** Players (other than `seat`) with a ship beside tile `hex` and a card to steal (SEA-24). */
-function pirateVictims(state: GameState, hex: string, seat: number): number[] {
+export function pirateVictims(state: GameState, hex: string, seat: number): number[] {
   const out = new Set<number>();
   for (const [e, owner] of Object.entries(seaOf(state).ships)) {
     if (owner === seat || !edgeHexes(state.board, e).includes(hex)) continue;
@@ -68,16 +73,6 @@ function pirateVictims(state: GameState, hex: string, seat: number): number[] {
     out.add(owner);
   }
   return [...out].sort((a, b) => a - b);
-}
-
-/** Same rule as the core's Longest Road refresh: 5 or more, the holder keeps a tie. */
-function refreshLongestRoad(s: GameState): void {
-  const lens = s.players.map((p) => longestRoadLength(s, p.seat));
-  const max = Math.max(...lens);
-  const holder = s.longestRoad;
-  if (holder !== null && max >= 5 && lens[holder] >= max) return;
-  const best = lens.flatMap((l, seat) => (l === max && max >= 5 ? [seat] : []));
-  s.longestRoad = best.length === 1 ? best[0] : null;
 }
 
 function pay(s: GameState, seat: number, cost: Hand): void {
@@ -130,7 +125,8 @@ export const sea: RulesModule = {
     switch (cmd.type) {
       case 'moveRobber': {
         const t = terrainAt(state.board, str(cmd.hex));
-        return t === 'sea' || t === 'fog' || t === 'lake' ? 'The robber stays on land' : null;
+        // FSH-3: the lake counts as land for the robber, like the desert it replaced.
+        return t === 'sea' || t === 'fog' ? 'The robber stays on land' : null;
       }
       case 'placeRoad': {
         const e = str(cmd.edge);
@@ -169,13 +165,15 @@ export const sea: RulesModule = {
           if (!setupShipSpots(state, state.setup.vertex).includes(edge)) return fail("You can't put a ship there");
           return ok({ type: 'sea.shipBuilt', seat, edge, free: true });
         }
-        const bad = needFree(state, seat);
+        // A free-roads prompt (Road Building, Road Crew, Barnaby, fish) may place ships too.
+        const prompt = freeRoadPrompt(state, seat);
+        const bad = prompt ? null : needFree(state, seat);
         if (bad) return fail(bad);
-        if (!canAfford(state.players[seat].hand, SHIP_COST)) return fail("You can't afford a ship");
+        if (!prompt && !canAfford(state.players[seat].hand, costOf(state, seat, 'sea.ship', SHIP_COST))) return fail("You can't afford a ship");
         if (shipCount(state, seat) >= MAX_SHIPS) return fail('No ships left');
         if (!shipSide(state, edge)) return fail("You can't put a ship there");
         if (!shipConnects(state, seat, edge)) return fail('A ship must join your ships or a home of yours on the coast');
-        return ok({ type: 'sea.shipBuilt', seat, edge, free: false });
+        return ok({ type: 'sea.shipBuilt', seat, edge, free: prompt });
       }
       case 'sea.chooseShip': {
         // SEA-6: the second setup piece is a road or a ship; this switch tells the board which spots to offer.
@@ -224,19 +222,12 @@ export const sea: RulesModule = {
       case 'sea.shipBuilt': {
         const seat = e.seat as number;
         sea.ships[e.edge as string] = seat;
-        if (!e.free) pay(s, seat, SHIP_COST);
-        if (s.setup) {
-          // The second setup road may be a ship: same bookkeeping as the core's roadBuilt.
-          const n = s.players.length;
-          s.setup.step++;
-          s.setup.vertex = null;
-          if (s.setup.step >= 2 * n) {
-            s.setup = null;
-            s.phase = 'main';
-            s.current = 0;
-            s.turn = 1;
-          } else s.current = setupSeat(n, s.setup.step);
-        } else sea.built.push(e.edge as string);
+        if (!e.free) pay(s, seat, costOf(s, seat, 'sea.ship', SHIP_COST));
+        if (s.setup) advanceSetup(s); // the second setup road may be a ship
+        else {
+          sea.built.push(e.edge as string);
+          if (e.free) useFreeRoad(s, seat);
+        }
         refreshLongestRoad(s);
         break;
       }
@@ -313,8 +304,12 @@ export const sea: RulesModule = {
       for (const h of state.board.hexes) if (h.terrain === 'sea' && h.id !== sea.pirate) out.push({ type: 'sea.movePirate', hex: h.id });
       return out;
     }
+    if (freeRoadPrompt(state, seat)) {
+      if (shipCount(state, seat) < MAX_SHIPS) for (const edge of shipSpots(state, seat)) out.push({ type: 'sea.buildShip', edge });
+      return out;
+    }
     if (needFree(state, seat)) return out;
-    if (canAfford(state.players[seat].hand, SHIP_COST) && shipCount(state, seat) < MAX_SHIPS) {
+    if (canAfford(state.players[seat].hand, costOf(state, seat, 'sea.ship', SHIP_COST)) && shipCount(state, seat) < MAX_SHIPS) {
       for (const edge of shipSpots(state, seat)) out.push({ type: 'sea.buildShip', edge });
     }
     // Ship moves: every valid pair, thinned to 20 (the sim only needs a spread).
@@ -390,16 +385,11 @@ export const sea: RulesModule = {
         }
       }
     }
-    // A Road Building card with no side left that a road may use (ships can fill them) ends.
-    const top = state.pending[0];
-    if (top?.kind === 'roadBuilding') {
-      const free = Object.entries(state.board.edges).some(
-        ([e]) => state.roads[e] === undefined && sea.ships[e] === undefined && knownLand(state.board, edgeHexes(state.board, e)) && state.board.edges[e].vertices.some((v) => state.buildings[v]?.owner === top.seat || state.board.vertices[v].edges.some((x) => state.roads[x] === top.seat)),
-      );
-      if (!free) out.push({ type: 'promptCleared', seat: top.seat, kind: 'roadBuilding' });
-    }
     return out;
   },
+
+  // No road under a ship or beside only fog (so free roads, Marlow and Road Building skip them).
+  blocksEdge: (state, e) => seaOf(state).ships[e] !== undefined || !knownLand(state.board, edgeHexes(state.board, e)),
 
   vp: (state, seat) => seaOf(state)?.bonus[seat] ?? 0,
 
@@ -450,7 +440,7 @@ export const sea: RulesModule = {
     const hasSea = state.board.hexes.some((h) => h.terrain === 'sea');
     if (hasSea && terrainAt(state.board, sea.pirate) !== 'sea') return `the pirate stands on ${terrainAt(state.board, sea.pirate) || 'nothing'}`;
     const rob = terrainAt(state.board, state.board.robber);
-    if (state.board.robber && !isLandTerrain(rob)) return `the robber stands on ${rob}`;
+    if (state.board.robber && !isLandTerrain(rob) && rob !== 'lake') return `the robber stands on ${rob}`;
     const cfg = cfgOf(state.board);
     if (cfg.fog) {
       const hidden = state.board.hexes.filter((h) => h.terrain === 'fog').length;

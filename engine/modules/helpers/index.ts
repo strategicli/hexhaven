@@ -2,27 +2,27 @@
 //
 // state.ext.helpers = { stack, display, held[seat], used[seat], dealt, swapped, protect[seat],
 //   pip, settled, rolled }. Eligibility (HLP-10) is computed on demand from public VP.
-// Shortcuts, each marked `ponytail:` below and listed in HANDOFF.md core requests:
-//  - Pip the Planner refunds one card after the next build (no cost hook in the core yet).
-//  - Barnaby and Marlow handle roads only (no ship placement).
-//  - Juno reacts to the robber only (not the pirate).
+// With Open Seas on, Barnaby's free piece may be a ship, Marlow may move a ship (SEA-21 rules),
+// and Juno also guards against the pirate.
 
-import { handTotal, legalRoadSpots, longestRoadLength, pieceCount, robberVictims, victoryPoints } from '../../rules.ts';
+import { handTotal, legalRoadSpots, pieceCount, refreshLongestRoad, robberVictims, victoryPoints } from '../../rules.ts';
 import { shuffle } from '../../rng.ts';
-import { COSTS, PIECE_LIMITS, RESOURCES, type Command, type GameEvent, type GameState, type Hand, type Pending } from '../../types.ts';
-import { fail, myPending, needFree, ok, type RulesModule } from '../api.ts';
+import { PIECE_LIMITS, RESOURCES, type Command, type GameEvent, type GameState, type Hand, type Pending } from '../../types.ts';
+import { fail, isOn, myPending, needFree, ok, type RulesModule } from '../api.ts';
+import { MAX_SHIPS, movable, moveTargets, shipCount, shipSpots } from '../sea/ships.ts';
+import { pirateVictims } from '../sea/index.ts';
 import type { Rng } from '../../rng.ts';
 
 export const HELPER_IDS = ['tilly', 'barnaby', 'hazel', 'marlow', 'pip', 'rosa', 'finn', 'juno', 'otto', 'ada'] as const;
 export const HELPER_INFO: Record<string, { name: string; kind: 'turn' | 'reaction'; text: string }> = {
   tilly: { name: 'Tilly the Trader', kind: 'turn', text: 'Trade 2 identical cards for 1 resource of your choice.' },
-  barnaby: { name: 'Barnaby Builder', kind: 'turn', text: 'After building a house this turn, build 1 free road.' },
+  barnaby: { name: 'Barnaby Builder', kind: 'turn', text: 'After building a house this turn, build 1 free road (or ship).' },
   hazel: { name: 'Hazel the Shield', kind: 'reaction', text: 'When you must discard on a 7, discard 3 fewer cards.' },
   marlow: { name: 'Marlow the Mover', kind: 'turn', text: 'Pick up a road with an open end and place it on another legal spot.' },
   pip: { name: 'Pip the Planner', kind: 'turn', text: 'Your next build this turn costs 1 card less.' },
   rosa: { name: 'Rosa the Reaper', kind: 'turn', text: 'If a roll gave you fewer than 2 cards, take 1 resource of your choice.' },
   finn: { name: 'Finn the Finder', kind: 'turn', text: 'Take 1 random card from a player with more cards than you.' },
-  juno: { name: 'Juno the Guard', kind: 'reaction', text: 'When the robber lands on your home, move it somewhere else.' },
+  juno: { name: 'Juno the Guard', kind: 'reaction', text: 'When the robber (or pirate) lands next to your home, move it somewhere else.' },
   otto: { name: 'Otto the Bodyguard', kind: 'turn', text: 'Until your next turn nobody can steal or take cards from you.' },
   ada: { name: 'Ada the Archivist', kind: 'turn', text: 'Take 1 resource of a kind you hold none of.' },
 };
@@ -48,6 +48,21 @@ export function eligible(s: GameState, seat: number): boolean {
   return mine < 7 && mine - best <= 1;
 }
 
+/** Juno's reaction prompt: who moved which piece (robber, or the Open Seas pirate) onto `hex`. */
+type Guard = { kind: string; seat: number; mover?: number; hex?: string; piece?: 'robber' | 'pirate' };
+
+/** Tiles Juno may send the guarded piece to: other land tiles for the robber, other sea tiles for the pirate. */
+function junoHexes(state: GameState, g: Guard): string[] {
+  if (g.piece === 'pirate') return state.board.hexes.filter((x) => x.terrain === 'sea' && x.id !== state.ext.sea.pirate).map((x) => x.id);
+  return state.board.hexes.filter((x) => x.id !== state.board.robber && x.terrain !== 'sea' && x.terrain !== 'fog').map((x) => x.id);
+}
+
+const roadOk = (state: GameState, seat: number) => pieceCount(state, seat).road < PIECE_LIMITS.road && legalRoadSpots(state, seat).length > 0;
+const shipOk = (state: GameState, seat: number) => isOn(state, 'sea') && shipCount(state, seat) < MAX_SHIPS && shipSpots(state, seat).length > 0;
+
+const PIP_KINDS = new Set(['road', 'settlement', 'city', 'sea.ship', 'knights.knight', 'knights.promote']);
+const PIP_EVENTS = new Set(['roadBuilt', 'settlementBuilt', 'cityBuilt', 'sea.shipBuilt', 'knights.knightBuilt', 'knights.knightPromoted']);
+
 const resourcesIn = (bank: Hand) => RESOURCES.filter((r) => bank[r] > 0);
 const tremor = (s: GameState) => Boolean(s.ext.eventDeck?.tremor);
 
@@ -71,6 +86,11 @@ function marlowMoves(state: GameState, seat: number): { from: string; edge: stri
     delete roads[from];
     for (const edge of legalRoadSpots({ ...state, roads }, seat)) if (edge !== from) out.push({ from, edge });
   }
+  if (isOn(state, 'sea')) {
+    for (const from of Object.keys(state.ext.sea.ships)) {
+      if (movable(state, seat, from)) for (const edge of moveTargets(state, seat, from)) out.push({ from, edge });
+    }
+  }
   return out;
 }
 
@@ -86,7 +106,7 @@ function useOptions(state: GameState, seat: number, helper: string): Record<stri
       return out;
     }
     case 'barnaby':
-      return h.settled && !tremor(state) && pieceCount(state, seat).road < PIECE_LIMITS.road && legalRoadSpots(state, seat).length ? [{}] : [];
+      return h.settled && !tremor(state) && (roadOk(state, seat) || shipOk(state, seat)) ? [{}] : [];
     case 'hazel':
       return state.pending.some((x) => x.kind === 'discard' && x.seat === seat) ? [{}] : [];
     case 'marlow':
@@ -112,15 +132,6 @@ function usable(state: GameState, seat: number, helper: string): string | null {
   if (!eligible(state, seat)) return 'That helper is dormant while you are ahead';
   if (h.used[seat]) return 'You already used your helper this round';
   return helper === 'hazel' ? null : needFree(state, seat);
-}
-
-function refreshLongestRoad(s: GameState): void {
-  const lens = s.players.map((p) => longestRoadLength(s, p.seat));
-  const max = Math.max(...lens);
-  const holder = s.longestRoad;
-  if (holder !== null && max >= 5 && lens[holder] >= max) return;
-  const best = lens.flatMap((l, seat) => (l === max && max >= 5 ? [seat] : []));
-  s.longestRoad = best.length === 1 ? best[0] : null;
 }
 
 const refill = (h: HelperState) => {
@@ -159,11 +170,14 @@ function applyUse(s: GameState, seat: number, helper: string, d: Record<string, 
       }
       break;
     }
-    case 'marlow':
-      delete s.roads[d.from];
-      s.roads[d.edge] = seat;
+    case 'marlow': {
+      const ships = s.ext.sea?.ships as Record<string, number> | undefined;
+      const pieces = ships?.[d.from] === seat ? ships : s.roads;
+      delete pieces[d.from];
+      pieces[d.edge] = seat;
       refreshLongestRoad(s);
       break;
+    }
     case 'pip':
       h.pip = { seat, drop: d.drop };
       break;
@@ -178,14 +192,16 @@ function applyUse(s: GameState, seat: number, helper: string, d: Record<string, 
       h.protect[seat] = true;
       break;
     case 'juno': {
-      const mover = (s.pending.find((x) => x.kind === 'helpers.guard' && x.seat === seat) as { mover?: number } | undefined)?.mover;
+      const g = s.pending.find((x) => x.kind === 'helpers.guard' && x.seat === seat) as Guard | undefined;
       s.pending.splice(s.pending.findIndex((x) => x.kind === 'helpers.guard' && x.seat === seat), 1);
-      s.board = { ...s.board, robber: d.hex };
-      if (mover !== undefined) {
-        const i = s.pending.findIndex((x) => x.kind === 'steal' && x.seat === mover);
+      const pirate = g?.piece === 'pirate';
+      if (pirate) s.ext.sea.pirate = d.hex;
+      else s.board = { ...s.board, robber: d.hex };
+      if (g?.mover !== undefined) {
+        const i = s.pending.findIndex((x) => x.kind === 'steal' && x.seat === g.mover);
         if (i >= 0) s.pending.splice(i, 1);
-        const victims = robberVictims(s, d.hex, mover).filter((v) => !h.protect[v]);
-        if (victims.length) s.pending.push({ kind: 'steal', seat: mover, victims });
+        const victims = (pirate ? pirateVictims(s, d.hex, g.mover) : robberVictims(s, d.hex, g.mover)).filter((v) => !h.protect[v]);
+        if (victims.length) s.pending.push({ kind: 'steal', seat: g.mover, victims });
       }
       break;
     }
@@ -225,6 +241,15 @@ export const helpers: RulesModule = {
     return [{ type: 'helpers.dealt', held: h.stack.slice(0, n), display: h.stack.slice(n, n + 3) } as GameEvent];
   },
 
+  // Pip the Planner: the next build (road, house, city, ship, knight or promotion) costs 1 card
+  // less: the chosen card if the cost has it, else the first card of the cost.
+  cost(state, seat, kind, cost) {
+    const pip = hs(state).pip;
+    if (!pip || pip.seat !== seat || !PIP_KINDS.has(kind)) return cost;
+    const card = cost[pip.drop] ? pip.drop : Object.keys(cost).find((k) => cost[k] > 0);
+    return card ? { ...cost, [card]: cost[card] - 1 } : cost;
+  },
+
   guard(state, _seat, cmd) {
     const h = hs(state);
     if (cmd.type === 'steal') {
@@ -237,10 +262,10 @@ export const helpers: RulesModule = {
   legal(state, seat) {
     const h = hs(state);
     const out: Command[] = [];
-    const guard = myPending<Pending & { mover?: number }>(state, seat, 'helpers.guard');
+    const guard = myPending<Guard>(state, seat, 'helpers.guard');
     if (guard) {
       out.push({ type: 'helpers.pass' });
-      for (const hex of state.board.hexes) if (hex.id !== state.board.robber && hex.terrain !== 'sea' && out.length < 20) out.push({ type: 'helpers.use', helper: 'juno', hex: hex.id });
+      for (const hex of junoHexes(state, guard).slice(0, 19)) out.push({ type: 'helpers.use', helper: 'juno', hex });
       return out;
     }
     const mine = h.held[seat];
@@ -279,11 +304,10 @@ export const helpers: RulesModule = {
       case 'helpers.use': {
         const helper = cmd.helper as string;
         if (helper === 'juno') {
-          const g = myPending(state, seat, 'helpers.guard');
+          const g = myPending<Guard>(state, seat, 'helpers.guard');
           if (!g) return fail('Nothing to guard against');
-          const hex = state.board.hexes.find((x) => x.id === cmd.hex);
-          if (!hex || hex.id === state.board.robber || hex.terrain === 'sea') return fail('Pick a different land tile');
-          return ok({ type: 'helpers.used', seat, helper, detail: { hex: hex.id } });
+          if (!junoHexes(state, g).includes(cmd.hex as string)) return fail(g.piece === 'pirate' ? 'Pick a different sea tile' : 'Pick a different land tile');
+          return ok({ type: 'helpers.used', seat, helper, detail: { hex: cmd.hex } });
         }
         if (!HELPER_IDS.includes(helper as (typeof HELPER_IDS)[number])) return fail('Unknown helper');
         const bad = usable(state, seat, helper);
@@ -348,33 +372,23 @@ export const helpers: RulesModule = {
         if (!e.free) h.settled = true;
         break;
     }
-    // Pip's refund (ponytail: a refund after the build, since the core has no cost hook).
-    const spent =
-      e.type === 'roadBuilt' && !e.free ? COSTS.road
-      : e.type === 'settlementBuilt' && !e.free ? COSTS.settlement
-      : e.type === 'cityBuilt' ? COSTS.city
-      : e.type === 'devBought' ? COSTS.devCard
-      : null;
-    if (spent && h.pip && h.pip.seat === (e as { seat: number }).seat) {
-      const card = spent[h.pip.drop] ? h.pip.drop : Object.keys(spent).find((k) => s.bank[k] > 0);
-      if (card && s.bank[card] > 0) {
-        s.bank[card]--;
-        s.players[h.pip.seat].hand[card]++;
-      }
-      h.pip = null;
-    }
-    if (e.type === 'robberMoved') {
+    // Pip: the discount (the `cost` hook) is used up by the next paid build.
+    const ev = e as { type: string; seat?: number; free?: boolean };
+    if (h.pip && h.pip.seat === ev.seat && PIP_EVENTS.has(ev.type) && !ev.free) h.pip = null;
+    if (e.type === 'robberMoved' || e.type === 'sea.pirateMoved') {
+      const mv = e as { seat: number; hex: string };
       // Otto: protected players cannot be robbed.
-      const st = s.pending.findIndex((x) => x.kind === 'steal' && x.seat === e.seat);
+      const st = s.pending.findIndex((x) => x.kind === 'steal' && x.seat === mv.seat);
       const steal = s.pending[st];
       if (steal?.kind === 'steal') {
         steal.victims = steal.victims.filter((v) => !h.protect[v]);
         if (!steal.victims.length) s.pending.splice(st, 1);
       }
-      // Juno: the holder may react before the steal.
-      const holder = s.players.find((p) => p.seat !== e.seat && h.held[p.seat] === 'juno' && !h.used[p.seat] && eligible(s, p.seat)
-        && Object.entries(s.buildings).some(([v, b]) => b.owner === p.seat && s.board.vertices[v].hexes.includes(e.hex)));
-      if (holder) s.pending.unshift({ kind: 'helpers.guard', seat: holder.seat, mover: e.seat, hex: e.hex } as Pending);
+      // Juno: the holder may react before the steal (a home on a corner of the tile).
+      const holder = s.players.find((p) => p.seat !== mv.seat && h.held[p.seat] === 'juno' && !h.used[p.seat] && eligible(s, p.seat)
+        && Object.entries(s.buildings).some(([v, b]) => b.owner === p.seat && s.board.vertices[v].hexes.includes(mv.hex)));
+      const piece = e.type === 'robberMoved' ? 'robber' : 'pirate';
+      if (holder) s.pending.unshift({ kind: 'helpers.guard', seat: holder.seat, mover: mv.seat, hex: mv.hex, piece } as Guard as Pending);
     }
     if (e.type === 'devPlayed' && e.card === 'monopoly') {
       // Otto: give back what a monopoly took from protected players.
@@ -403,9 +417,9 @@ export const helpers: RulesModule = {
           case 'rosa': case 'ada': return `${who} and took 1 ${d.resource}`;
           case 'finn': return `${who} and took a card from ${name(d.target)}`;
           case 'hazel': return `${who} and discards 3 fewer cards`;
-          case 'juno': return `${who} to move the robber away`;
+          case 'juno': return `${who} to move the robber or pirate away`;
           case 'barnaby': return `${who} for a free road`;
-          case 'marlow': return `${who} to move a road`;
+          case 'marlow': return `${who} to move a road or ship`;
           case 'pip': return `${who}: the next build costs 1 less`;
           default: return `${who}: nobody can take their cards until their next turn`;
         }

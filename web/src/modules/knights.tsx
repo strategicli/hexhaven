@@ -250,7 +250,6 @@ function buildItems(state: GameState, me: number): BuildItem[] {
     { key: 'knights.act', label: 'Move knight', icon: 'sword', commands: ['knights.moveKnight', 'knights.displace'] },
     { key: 'knights.chase', label: 'Chase robber', icon: 'mask-sad', commands: ['knights.chaseRobber'] },
   ];
-  if (st.turnFx.apothecary) items.push({ key: 'knights.cheapCity', label: 'City (Apothecary)', icon: 'buildings', cost: { ore: 2, grain: 1 }, commands: ['knights.cheapCity'] });
   for (const t of TRACKS) {
     const lvl = st.levels[me][t];
     if (lvl >= 5) continue;

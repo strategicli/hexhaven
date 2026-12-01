@@ -3,7 +3,7 @@
 
 import type { GameEvent } from '../../types.ts';
 import { fail, type RulesModule } from '../api.ts';
-import { bankResources, gotFromRoll, owedGold, pickApply, pickDecide, pickLegal, waitsForEarlierStage } from './pick.ts';
+import { bankResources, gotFromRoll, owedGold, pickApply, pickDecide, pickLegal, waitsForEarlierStage, sinkPicks } from './pick.ts';
 
 const AQUEDUCT = /^knights\.aqueduct/; // CON-4: the aqueduct pick wins (workstream B names its prompt)
 
@@ -19,6 +19,7 @@ export const consolation: RulesModule = {
 
   after(s, e) {
     if (e.type === 'rolled') s.ext.consolation = { total: e.dice.total, got: gotFromRoll(e.gains) };
+    sinkPicks(s);
   },
 
   guard(state, _seat, cmd) {

@@ -82,6 +82,14 @@ export interface RulesModule {
   connects?(state: GameState, seat: number, v: string): boolean;
   /** True if `seat` may not pass through vertex `v` when building roads or counting the longest route. `from`/`to` are the edges entering and leaving (to is undefined when building). */
   blocksVertex?(state: GameState, seat: number, v: string, from: string, to?: string): boolean;
+  /**
+   * Change what `seat` pays for `kind` ('road', 'settlement', 'city', 'devCard', or a module piece
+   * such as 'sea.ship', 'knights.knight', 'knights.promote'). Gets the cost so far; return a new
+   * Hand, never mutate. Runs at decide and at apply time, so read only state, never rng.
+   */
+  cost?(state: GameState, seat: number, kind: string, cost: Hand): Hand;
+  /** True if side `edge` cannot take a road (e.g. a ship stands there, or it touches only fog). Filters every road spot list. */
+  blocksEdge?(state: GameState, edge: string): boolean;
   /** Extra edges in `seat`'s trade route besides roads (e.g. ships). */
   routeEdges?(state: GameState, seat: number): string[];
   /** Weight of an edge in the longest route (default 1; the largest weight any module gives wins). */

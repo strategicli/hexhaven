@@ -24,8 +24,12 @@ import {
   legalSettlementSpots,
   longestRoadLength,
   pieceCount,
+  advanceSetup,
+  costOf,
+  refreshLongestRoad,
   robberVictims,
   setupSeat,
+  useFreeRoad,
   seatAtTurn,
   nextSeat,
   tradeRatio,
@@ -170,7 +174,9 @@ function finalize(state: GameState, events: GameEvent[], rng: Rng): DecideResult
   if (events.some((e) => e.type === 'rolled')) for (const m of ms) add(m.afterRoll?.(s, rng));
   for (const m of ms) if (m.afterCommand) add(m.afterCommand(s, out.slice(), rng));
   const top = s.pending[0];
-  if (top?.kind === 'roadBuilding' && legalRoadSpots(s, top.seat).length === 0) {
+  // A free-roads prompt with no side left to fill ends. Module pieces count (a ship: any legal
+  // command with an `edge`), and module guards (knights, ships on a side) apply.
+  if (top?.kind === 'roadBuilding' && !legalCommands(s, top.seat).some((c) => 'edge' in c)) {
     const e: GameEvent = { type: 'promptCleared', seat: top.seat, kind: 'roadBuilding' };
     out.push(e);
     s = apply(s, e);
@@ -310,7 +316,7 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
       if (!free) {
         const bad = needFree();
         if (bad) return fail(bad);
-        if (!canAfford(p.hand, COSTS.road)) return fail("You can't afford a road");
+        if (!canAfford(p.hand, costOf(state, me, 'road'))) return fail("You can't afford a road");
       }
       if (pieceCount(state, me).road >= PIECE_LIMITS.road) return fail('No roads left');
       if (!legalRoadSpots(state, me).includes(cmd.edge)) return fail("You can't build a road there");
@@ -319,7 +325,7 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
     case 'placeSettlement': {
       const bad = needFree();
       if (bad) return fail(bad);
-      if (!canAfford(p.hand, COSTS.settlement)) return fail("You can't afford a settlement");
+      if (!canAfford(p.hand, costOf(state, me, 'settlement'))) return fail("You can't afford a settlement");
       if (pieceCount(state, me).settlement >= PIECE_LIMITS.settlement) return fail('No settlements left');
       if (!legalSettlementSpots(state, me).includes(cmd.vertex)) return fail("You can't build a settlement there");
       return ok({ type: 'settlementBuilt', seat: me, vertex: cmd.vertex, free: false });
@@ -327,7 +333,7 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
     case 'placeCity': {
       const bad = needFree();
       if (bad) return fail(bad);
-      if (!canAfford(p.hand, COSTS.city)) return fail("You can't afford a city");
+      if (!canAfford(p.hand, costOf(state, me, 'city'))) return fail("You can't afford a city");
       if (pieceCount(state, me).city >= PIECE_LIMITS.city) return fail('No cities left');
       if (!legalCitySpots(state, me).includes(cmd.vertex)) return fail('Cities replace your own settlements');
       return ok({ type: 'cityBuilt', seat: me, vertex: cmd.vertex });
@@ -335,7 +341,7 @@ function baseDecide(state: GameState, me: number, cmd: BaseCommand, rng: Rng): D
     case 'buyDevCard': {
       const bad = needFree();
       if (bad) return fail(bad);
-      if (!canAfford(p.hand, COSTS.devCard)) return fail("You can't afford a development card");
+      if (!canAfford(p.hand, costOf(state, me, 'devCard'))) return fail("You can't afford a development card");
       if (DEV_CARDS.every((c) => state.devDeck[c] === 0)) return fail('The development deck is empty');
       return ok({ type: 'devBought', seat: me, card: pick<DevCard>(rng, state.devDeck) });
     }
@@ -543,16 +549,6 @@ function move(from: Hand, to: Hand, hand: Hand): void {
   }
 }
 
-/** Longest Road: ≥5, holder keeps it on a tie, a tie among others leaves it unheld. */
-function refreshLongestRoad(s: GameState): void {
-  const lens = s.players.map((p) => longestRoadLength(s, p.seat));
-  const max = Math.max(...lens);
-  const holder = s.longestRoad;
-  if (holder !== null && max >= 5 && lens[holder] >= max) return;
-  const best = lens.flatMap((l, seat) => (l === max && max >= 5 ? [seat] : []));
-  s.longestRoad = best.length === 1 ? best[0] : null;
-}
-
 function dropPending(s: GameState, pred: (p: Pending) => boolean): void {
   const i = s.pending.findIndex(pred);
   if (i >= 0) s.pending.splice(i, 1);
@@ -689,7 +685,7 @@ function baseApply(s: GameState, event: BaseEvent): void {
     case 'settlementBuilt': {
       const p = s.players[event.seat];
       s.buildings[event.vertex] = { kind: 'settlement', owner: event.seat };
-      if (!event.free) move(p.hand, s.bank, COSTS.settlement);
+      if (!event.free) move(p.hand, s.bank, costOf(s, event.seat, 'settlement'));
       if (event.gains) move(s.bank, p.hand, event.gains);
       if (s.setup) s.setup.vertex = event.vertex;
       refreshLongestRoad(s); // a settlement can cut an opponent's road
@@ -697,33 +693,19 @@ function baseApply(s: GameState, event: BaseEvent): void {
     }
     case 'roadBuilt': {
       s.roads[event.edge] = event.seat;
-      if (!event.free) move(s.players[event.seat].hand, s.bank, COSTS.road);
-      if (s.setup) {
-        const n = s.players.length;
-        s.setup.step++;
-        s.setup.vertex = null;
-        if (s.setup.step >= 2 * n) {
-          s.setup = null;
-          s.phase = 'main';
-          s.current = seatAtTurn(s, 0);
-          s.turn = 1;
-        } else {
-          s.current = seatAtTurn(s, setupSeat(n, s.setup.step));
-        }
-      } else if (event.free) {
-        const pr = s.pending.find((x) => x.kind === 'roadBuilding' && x.seat === event.seat);
-        if (pr && pr.kind === 'roadBuilding' && --pr.left <= 0) dropPending(s, (x) => x === pr);
-      }
+      if (!event.free) move(s.players[event.seat].hand, s.bank, costOf(s, event.seat, 'road'));
+      if (s.setup) advanceSetup(s);
+      else if (event.free) useFreeRoad(s, event.seat);
       refreshLongestRoad(s);
       break;
     }
     case 'cityBuilt':
       s.buildings[event.vertex] = { kind: 'city', owner: event.seat };
-      move(s.players[event.seat].hand, s.bank, COSTS.city);
+      move(s.players[event.seat].hand, s.bank, costOf(s, event.seat, 'city'));
       break;
     case 'devBought': {
       const p = s.players[event.seat];
-      move(p.hand, s.bank, COSTS.devCard);
+      move(p.hand, s.bank, costOf(s, event.seat, 'devCard'));
       s.devDeck[event.card]--;
       p.dev[event.card]++;
       p.devNew[event.card]++;
@@ -933,7 +915,7 @@ function baseLegal(state: GameState, seat: number): Command[] {
     devPlays();
     return out;
   }
-  const afford = (k: keyof typeof COSTS) => canAfford(p.hand, COSTS[k]);
+  const afford = (k: keyof typeof COSTS) => canAfford(p.hand, costOf(state, seat, k));
   if (afford('road')) for (const edge of legalRoadSpots(state, seat)) out.push({ type: 'placeRoad', edge });
   if (afford('settlement')) for (const vertex of legalSettlementSpots(state, seat)) out.push({ type: 'placeSettlement', vertex });
   if (afford('city')) for (const vertex of legalCitySpots(state, seat)) out.push({ type: 'placeCity', vertex });

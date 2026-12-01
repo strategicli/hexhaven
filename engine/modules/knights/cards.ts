@@ -15,7 +15,8 @@ import {
   COMMODITIES, KNIGHTS_PER_LEVEL, TRACKS, citiesOf, dropPrompt as drop, homesOf, isLandHex, knightCount, ks, mine, refreshLongestRoad, sample, wallSpots,
 } from './state.ts';
 
-const CHEAP_CITY = { ore: 2, grain: 1 };
+/** Apothecary (KNT): the next city this turn costs this instead (applied by the knights `cost` hook). */
+export const CHEAP_CITY = { ore: 2, grain: 1 };
 
 /** KNT-55: tiles that produce a resource and touch one of `seat`'s homes. */
 export function merchantSpots(state: GameState, seat: number): string[] {
@@ -220,7 +221,7 @@ export function playApply(s: GameState, ev: Record<string, any>): void {
   }
 }
 
-/** Answers to the card prompts, plus the Apothecary city. */
+/** Answers to the card prompts. */
 export function answerDecide(state: GameState, seat: number, c: Record<string, any>): DecideResult | null {
   const k = ks(state);
   switch (c.type) {
@@ -244,17 +245,6 @@ export function answerDecide(state: GameState, seat: number, c: Record<string, a
       const kn = k.knights[c.vertex];
       if (!kn || kn.owner !== seat) return fail('Pick one of your knights');
       return ok({ type: 'knights.knightRemoved', seat, vertex: c.vertex, level: kn.level, by: p.by });
-    }
-    case 'knights.cheapCity': {
-      const bad = needFree(state, seat);
-      if (bad) return fail(bad);
-      if (!k.turnFx.apothecary) return fail('Play Apothecary first');
-      if (!canAfford(state.players[seat].hand, CHEAP_CITY)) return fail('You need 2 ore + 1 grain');
-      if (state.bank.ore < 1 || state.bank.grain < 1) return fail('The bank is too empty for that discount right now');
-      if (pieceCount(state, seat).city >= PIECE_LIMITS.city) return fail('No cities left');
-      if (!legalCitySpots(state, seat).includes(c.vertex)) return fail('Cities replace your own settlements');
-      // ponytail: the core has no cost hook, so refund the difference then build at full price (core request in HANDOFF.md).
-      return ok({ type: 'knights.apothecaryRebate', seat }, { type: 'cityBuilt', seat, vertex: c.vertex });
     }
   }
   return null;
@@ -289,13 +279,6 @@ export function answerApply(s: GameState, ev: Record<string, any>): boolean {
       }
       return true;
     }
-    case 'knights.apothecaryRebate':
-      for (const r of ['ore', 'grain']) {
-        s.bank[r]--;
-        s.players[ev.seat].hand[r]++;
-      }
-      k.turnFx.apothecary = false;
-      return true;
   }
   return false;
 }
@@ -325,9 +308,6 @@ export function cardsLegal(state: GameState, seat: number): Command[] {
     extra.push(...opts.slice(1));
   }
   out.push(...sample(extra, 12));
-  if (k.turnFx.apothecary && canAfford(state.players[seat].hand, CHEAP_CITY) && state.bank.ore > 0 && state.bank.grain > 0 && pieceCount(state, seat).city < PIECE_LIMITS.city) {
-    for (const vertex of legalCitySpots(state, seat)) out.push({ type: 'knights.cheapCity', vertex });
-  }
   return out;
 }
 
@@ -348,7 +328,6 @@ export function cardsDescribe(ev: Record<string, any>, name: (seat: number) => s
     case 'knights.numbersSwapped': return `${name(ev.seat)} swapped two number tokens`;
     case 'knights.roadRemoved': return `${name(ev.seat)} removed ${ev.owner === ev.seat ? 'their own' : `${name(ev.owner)}'s`} road`;
     case 'knights.knightRemoved': return `${name(ev.seat)} sent a knight home`;
-    case 'knights.apothecaryRebate': return `${name(ev.seat)} used the Apothecary discount`;
   }
   return null;
 }

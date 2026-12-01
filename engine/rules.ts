@@ -1,6 +1,7 @@
 // Read-only rule queries shared by decide/apply, bots and the UI.
 
 import {
+  COSTS,
   DEV_CARDS,
   PIECE_LIMITS,
   RESOURCES,
@@ -34,6 +35,11 @@ const isSeaHex = (state: GameState, id: string) => state.board.hexes.find((h) =>
 /** Does corner `v` touch at least one tile that is not sea? (Always true on the base board.) */
 export function landVertex(state: GameState, v: string): boolean {
   return state.board.vertices[v].hexes.some((h) => !isSeaHex(state, h));
+}
+
+/** Side can take a road: no road on it, on land, and no module piece or rule holds it (a ship, fog). */
+function roadFree(state: GameState, e: string): boolean {
+  return state.roads[e] === undefined && landEdge(state, e) && !mods(state).some((m) => m.blocksEdge?.(state, e));
 }
 
 /** Does side `e` border at least one tile that is not sea? */
@@ -76,11 +82,11 @@ export function legalCitySpots(state: GameState, seat: number): string[] {
 export function legalRoadSpots(state: GameState, seat: number): string[] {
   if (state.phase === 'setup') {
     const v = state.setup?.vertex;
-    return v ? state.board.vertices[v].edges.filter((e) => !state.roads[e] && landEdge(state, e)) : [];
+    return v ? state.board.vertices[v].edges.filter((e) => roadFree(state, e)) : [];
   }
   if (pieceCount(state, seat).road >= PIECE_LIMITS.road) return [];
   return Object.entries(state.board.edges)
-    .filter(([e, info]) => !state.roads[e] && landEdge(state, e) && info.vertices.some((v) => reaches(state, seat, v, e)))
+    .filter(([e, info]) => roadFree(state, e) && info.vertices.some((v) => reaches(state, seat, v, e)))
     .map(([e]) => e);
 }
 
@@ -206,5 +212,49 @@ export function nextSeat(state: { order?: number[]; current: number; players: un
 
 export function setupSeat(players: number, step: number): number {
   return step < players ? step : 2 * players - 1 - step;
+}
+
+/**
+ * What `seat` pays for `kind` now: a core build ('road', 'settlement', 'city', 'devCard') or a
+ * module piece ('sea.ship', 'knights.knight', 'knights.promote') with its `base` cost, after
+ * every module's `cost` hook (Pip the Planner, Apothecary). Used at decide and apply time.
+ */
+export function costOf(state: GameState, seat: number, kind: string, base?: Hand): Hand {
+  let cost: Hand = base ?? (COSTS as Record<string, Hand>)[kind];
+  for (const m of mods(state)) if (m.cost) cost = m.cost(state, seat, kind, cost);
+  return cost;
+}
+
+/** Longest Road: 5 or more, the holder keeps it on a tie, a tie among others leaves it unheld. Call after anything that changes routes. */
+export function refreshLongestRoad(s: GameState): void {
+  const lens = s.players.map((p) => longestRoadLength(s, p.seat));
+  const max = Math.max(...lens);
+  const holder = s.longestRoad;
+  if (holder !== null && max >= 5 && lens[holder] >= max) return;
+  const best = lens.flatMap((l, seat) => (l === max && max >= 5 ? [seat] : []));
+  s.longestRoad = best.length === 1 ? best[0] : null;
+}
+
+/** Reducer step after a setup road (or ship): next placer, or the main game starts. */
+export function advanceSetup(s: GameState): void {
+  const setup = s.setup!;
+  const n = s.players.length;
+  setup.step++;
+  setup.vertex = null;
+  if (setup.step >= 2 * n) {
+    s.setup = null;
+    s.phase = 'main';
+    s.current = seatAtTurn(s, 0);
+    s.turn = 1;
+  } else {
+    s.current = seatAtTurn(s, setupSeat(n, setup.step));
+  }
+}
+
+/** Reducer step after a free road (or ship) from a Road Building prompt: one fewer left. */
+export function useFreeRoad(s: GameState, seat: number): void {
+  const i = s.pending.findIndex((x) => x.kind === 'roadBuilding' && x.seat === seat);
+  const pr = s.pending[i];
+  if (pr?.kind === 'roadBuilding' && --pr.left <= 0) s.pending.splice(i, 1);
 }
 

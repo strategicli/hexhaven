@@ -114,15 +114,7 @@ export function moduleVp(state: GameState, seat: number): number {
   return vp;
 }
 
-/** Same Longest Road rule as the core (holder keeps it on a tie). Call after anything that changes routes. */
-export function refreshLongestRoad(s: GameState): void {
-  const lens = s.players.map((p) => longestRoadLength(s, p.seat));
-  const max = Math.max(...lens);
-  const holder = s.longestRoad;
-  if (holder !== null && max >= 5 && lens[holder] >= max) return;
-  const best = lens.flatMap((l, seat) => (l === max && max >= 5 ? [seat] : []));
-  s.longestRoad = best.length === 1 ? best[0] : null;
-}
+export { refreshLongestRoad } from '../../rules.ts';
 
 /** Edges that count as `seat`'s own road or ship (ships come from other modules' routeEdges). */
 export function ownRouteEdges(state: GameState, seat: number): Set<string> {

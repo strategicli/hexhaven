@@ -11,7 +11,7 @@
 import type { RulesModule } from '../api.ts';
 import { dropPending, fail, myPending, ok } from '../api.ts';
 import { hexCornerKeys } from '../../board.ts';
-import { canAfford, longestRoadLength } from '../../rules.ts';
+import { canAfford, refreshLongestRoad as refreshLongest } from '../../rules.ts';
 import type { Board, Command, GameEvent, GameState, Hand } from '../../types.ts';
 
 export const CAMELS = 22;
@@ -94,16 +94,6 @@ function payments(state: GameState, trail: number): Record<number, Hand> {
     if (pay.grain + pay.wool > 0) paid[+seat] = pay;
   }
   return paid;
-}
-
-/** Camels count 2 in a route, so a camel under a road can change who holds Longest Road. Same rule as the core's refresh. */
-function refreshLongest(s: GameState): void {
-  const lens = s.players.map((p) => longestRoadLength(s, p.seat));
-  const max = Math.max(...lens);
-  const holder = s.longestRoad;
-  if (holder !== null && max >= 5 && lens[holder] >= max) return;
-  const best = lens.flatMap((l, seat) => (l === max && max >= 5 ? [seat] : []));
-  s.longestRoad = best.length === 1 ? best[0] : null;
 }
 
 export const caravan: RulesModule = {
