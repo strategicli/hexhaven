@@ -80,3 +80,8 @@ hooks). Re-run `npm run sim:mods` after each merge: random mixes catch interacti
 ## Core requests (builders write here; the lead handles them)
 
 _None yet._
+
+## Lead decisions from Brandon (2026-11-30)
+- Every open rules decision uses the spec's default, AND each one gets an admin toggle in room settings so the admin can change it (knights block ships, robber/pirate asleep until first raider attack, helper eligibility, Underdog Coin tie, Gold River penalty start, Harbor Master tie). Integration step adds these toggles.
+- Mobile layout: Option 1 (bottom sheet drawer with peek/half/full) approved. Mockup: C:\dev\_scratch\hexhaven-mobile-layouts.html. Build it after v2/polish lands, by a builder agent.
+- Polish items 10-12 added: bigger dice/result, probability dots under numbers (work without number discs), harbor badges pushed off the coast.
