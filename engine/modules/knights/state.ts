@@ -61,6 +61,8 @@ export interface KState {
   merchant: { hex: string; seat: number } | null;
   /** This-turn discounts from Crane / Apothecary. */
   turnFx: { crane?: boolean; apothecary?: boolean };
+  /** Seats that did not have to discard on this 7 (rechecked if the raiders take a wall). */
+  sevenSafe?: number[];
   /** Alchemy: dice values for this turn's roll. */
   alchemy: [number, number] | null;
   /** Seats that got no cards from the last roll (aqueduct, KNT-22). */

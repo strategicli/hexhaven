@@ -30,7 +30,7 @@ const NOT_WELL = new Set(['desert', 'gold', 'fog', 'lake', 'sea']);
 
 /** Does Keeps & Raiders protect the city on `v`? Reads its metropolis list without depending on it. */
 const immune = (state: GameState, v: string): boolean =>
-  Object.values((state.ext.knights?.metropolis ?? {}) as Record<string, { vertex?: string } | null>).some((m) => m?.vertex === v);
+  Object.values((state.ext.knights?.metro ?? {}) as Record<string, { vertex?: string } | null>).some((m) => m?.vertex === v);
 
 /** Cities a flood on `hex` would reduce, in vertex order. A city is spared if it is protected, or if its owner has no free house piece to take its place (see HANDOFF). */
 function floodable(state: GameState, hex: string): string[] {

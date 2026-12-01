@@ -801,6 +801,10 @@ function baseApply(s: GameState, event: BaseEvent): void {
         s.bank[res] -= n - hand[res];
         hand[res] = n;
       }
+      // A hand edited below an open discard prompt lowers that prompt (a 0-card discard closes it).
+      const total = handTotal(hand);
+      for (const pr of s.pending) if (pr.kind === 'discard' && pr.seat === event.seat) pr.count = Math.min(pr.count, total);
+      dropPending(s, (x) => x.kind === 'discard' && x.seat === event.seat && x.count === 0);
       break;
     }
     case 'admin.rulesSet':

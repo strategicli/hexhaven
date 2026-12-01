@@ -94,7 +94,11 @@ export interface RulesModule {
   routeEdges?(state: GameState, seat: number): string[];
   /** Weight of an edge in the longest route (default 1; the largest weight any module gives wins). */
   edgeWeight?(state: GameState, edge: string): number;
-  /** Best bank ratio for giving `card`. Gets the best ratio found so far; return it or a better one. */
+  /**
+   * Bank ratio for giving `card`. Gets the best ratio found so far (bank or harbor). Usually return it
+   * or a better one; a module may return a worse one for its own cards (Keeps & Raiders commodities
+   * ignore 3:1 harbors and trade 4:1, or 2:1 with the trading house). Modules run in registry order.
+   */
   tradeRatio?(state: GameState, seat: number, card: string, best: number): number;
   /** Cards `seat` may hold on a 7 without discarding (knights: +2 per city wall). Gets the current limit. */
   discardLimit?(state: GameState, seat: number, limit: number): number;

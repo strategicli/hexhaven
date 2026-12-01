@@ -223,7 +223,7 @@ test('OIL-13 the flood picks only wells that have a city, uniformly, and nothing
 
 test('OIL-13 a Keeps & Raiders metropolis city is immune', () => {
   const { g, city } = brink();
-  g.state.ext.knights = { metropolis: { trade: { seat: 1, vertex: city } } };
+  g.state.ext.knights = { metro: { trade: { seat: 1, vertex: city } } };
   const [e] = run(g, seat(0), { type: 'oil.refine', resources: ['ore', 'ore'] }) as ModEvent[];
   assert.equal((e.disaster as { hex: unknown }).hex, null);
   assert.equal(g.state.buildings[city].kind, 'city');

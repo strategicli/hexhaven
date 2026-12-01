@@ -317,6 +317,17 @@ test('bank shortage: nobody is paid unless only one seat is owed', () => {
 
 // ---- the robber -------------------------------------------------------------
 
+test('host shrinks a hand during a discard: the prompt shrinks with it, every offered discard works', () => {
+  const g = mainGame();
+  setHands(g, { 1: { ore: 5, grain: 4 }, 2: { wool: 8 } });
+  roll(g, [3, 4]);
+  run(g, admin, { type: 'admin.setHand', seat: 1, hand: { ore: 1, grain: 1 } });
+  assert.deepEqual(g.state.pending.find((p) => p.kind === 'discard' && p.seat === 1), { kind: 'discard', seat: 1, count: 2 });
+  for (const c of legalCommands(g.state, 1)) assert.ok(decide(g.state, seat(1), c, makeRng(1)).ok, JSON.stringify(c));
+  run(g, admin, { type: 'admin.setHand', seat: 2, hand: { wool: 0 } });
+  assert.ok(!g.state.pending.some((p) => p.kind === 'discard' && p.seat === 2));
+});
+
 test('rolling 7: discard (any order) -> move robber -> steal', () => {
   const g = mainGame();
   const hexOf = (s: number) => {

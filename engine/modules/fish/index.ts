@@ -9,7 +9,7 @@ import { buildGraph, hexCornerKeys, hexId, hexNeighbors } from '../../board.ts';
 import { shuffle, type Rng } from '../../rng.ts';
 import { handTotal, legalRoadSpots, pieceCount, victoryPoints } from '../../rules.ts';
 import { DEV_CARDS, PIECE_LIMITS, RESOURCES } from '../../types.ts';
-import type { Board, Command, GameEvent, GameState, Hex, ModCommand, Resource } from '../../types.ts';
+import type { Board, Command, GameEvent, GameState, Hex, ModCommand, Pending, Resource } from '../../types.ts';
 
 export type Token = 1 | 2 | 3 | 'boot';
 
@@ -189,6 +189,7 @@ export const fish: RulesModule = {
       case 'road':
         return ok(spent());
       case 'devcard': {
+        if (isOn(state, 'knights')) return ok(spent()); // COMB-13: the knights deck prompt picks the card
         const deck = DEV_CARDS.flatMap((c) => Array<string>(state.devDeck[c]).fill(c));
         return ok(spent({ card: deck[Math.floor(rng() * deck.length)] }));
       }
@@ -223,6 +224,8 @@ export const fish: RulesModule = {
           s.bank[detail.resource!]--;
         } else if (e.option === 'road') {
           s.pending.push({ kind: 'roadBuilding', seat, left: 1 });
+        } else if (e.option === 'devcard' && !detail.card) {
+          s.pending.push({ kind: 'knights.defenderPick', seat } as Pending); // COMB-13: a progress card from a track of choice
         } else if (e.option === 'devcard') {
           s.devDeck[detail.card!]--;
           p.dev[detail.card!]++;
@@ -242,11 +245,6 @@ export const fish: RulesModule = {
 
   // FSH-17 cap and the once-per-turn boot pass reset at the end of a turn.
   after(s, e) {
-    // Workaround for a core hang (see HANDOFF core request 1): an admin hand edit during a discard prompt can leave
-    // "discard 6" for a 5-card hand, and the core's discard suggester then loops forever. Clamp the prompt.
-    if (e.type === 'admin.handSet') {
-      for (const p of s.pending) if (p.kind === 'discard' && p.seat === e.seat) p.count = Math.min(p.count, handTotal(s.players[e.seat as number].hand));
-    }
     if (e.type !== 'turnEnded' && e.type !== 'admin.currentSet') return;
     const x = fishState(s);
     x.passed = false;
@@ -282,7 +280,7 @@ export const fish: RulesModule = {
           steal: `steal a card from ${name(d.target)}`,
           bank: `take 1 ${d.resource} from the bank`,
           road: 'build a free road',
-          devcard: 'take a development card',
+          devcard: before && isOn(before, 'knights') ? 'draw a progress card' : 'take a development card',
         };
         return `${name(e.seat)} spent ${e.cost} fish to ${what[e.option as string]}`;
       }
@@ -334,7 +332,7 @@ function problem(state: GameState, seat: number, cmd: Command): string | null {
     case 'road':
       return pieceCount(state, seat).road >= PIECE_LIMITS.road || legalRoadSpots(state, seat).length === 0 ? 'There is nowhere to build a road' : null;
     case 'devcard':
-      if (isOn(state, 'knights')) return 'Progress cards are not ready for fish yet';
+      if (isOn(state, 'knights')) return Object.values(state.ext.knights.decks as Record<string, unknown[]>).some((d) => d.length) ? null : 'The progress decks are empty';
       return DEV_CARDS.every((d) => state.devDeck[d] === 0) ? 'The development deck is empty' : null;
   }
 }

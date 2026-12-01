@@ -3,7 +3,7 @@
 
 import type { Command, DecideResult, GameEvent, GameState, Hand, ModPending } from '../../types.ts';
 import { RESOURCES, TERRAIN_RESOURCE } from '../../types.ts';
-import { canAfford, costOf } from '../../rules.ts';
+import { canAfford, costOf, discardLimit, handTotal } from '../../rules.ts';
 import { shuffle } from '../../rng.ts';
 import { fail, isOn, needFree, ok, type RulesModule } from '../api.ts';
 import { CARDS, deckList } from './progress.ts';
@@ -377,6 +377,18 @@ export const knights: RulesModule = {
       for (const kn of Object.values(k.knights)) kn.fresh = false;
     }
     if (e.type === 'cityBuilt' && e.seat === s.current) k.turnFx.apothecary = false; // the discount is used up
+    // A 7 that is also a raider attack: a wall lost in the attack lowers that 7's hand limit, so a
+    // player who was safe at the roll may now have to discard (COMB-12: raiders before the 7).
+    if (e.type === 'rolled') k.sevenSafe = e.dice.total === 7 ? s.players.map((p) => p.seat).filter((seat) => !s.pending.some((x) => x.kind === 'discard' && x.seat === seat)) : [];
+    if ((e.type === 'knights.cityLost' || e.type === 'knights.attack') && s.dice?.total === 7 && k.sevenSafe?.length) {
+      for (const seat of [...k.sevenSafe]) {
+        const total = handTotal(s.players[seat].hand);
+        if (total <= discardLimit(s, seat)) continue;
+        k.sevenSafe = k.sevenSafe.filter((x) => x !== seat);
+        const at = s.pending.findIndex((x) => x.kind === 'moveRobber');
+        s.pending.splice(at < 0 ? s.pending.length : at, 0, { kind: 'discard', seat, count: Math.floor(total / 2) });
+      }
+    }
     if (e.type === 'rolled') {
       k.alchemy = null;
       k.dry = s.players.map((p) => p.seat).filter((seat) => !Object.values(e.gains[seat] ?? {}).some((n) => n > 0));
