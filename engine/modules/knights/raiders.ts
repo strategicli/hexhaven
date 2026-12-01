@@ -44,6 +44,8 @@ export function attackEvent(state: GameState): GameEvent {
 /** KNT-45: reduce a city (or remove it when no settlement piece is free). Pure. */
 export function loseCity(s: GameState, seat: number, v: string): void {
   if (pieceCount(s, seat).settlement >= limits(s).settlement) {
+    // Games saved before rules version 1: off meant "the city is spared" (the option was reused with a new meaning).
+    if (!s.rules.rv && !opt(s, 'knights', 'cityRemoved')) return;
     // KNT-45 official (cityRemoved off): the city piece lies on its side and counts as a settlement; it must be upgraded before any other settlement.
     if (!opt(s, 'knights', 'cityRemoved')) {
       s.buildings[v] = { kind: 'settlement', owner: seat };

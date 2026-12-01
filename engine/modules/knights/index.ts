@@ -261,7 +261,7 @@ export const knights: RulesModule = {
         if (!reach.displaces.includes(c.vertex)) return fail('You can only push off a weaker knight you can reach');
         const victim = k.knights[c.vertex].owner;
         const auto = opt<boolean>(state, 'knights', 'autoRetreat');
-        const spots = (auto ? retreatSpots : connectedRetreatSpots)(state, c.vertex, victim, c.from);
+        const spots = (auto || !state.rules.rv ? retreatSpots : connectedRetreatSpots)(state, c.vertex, victim, c.from);
         // KNT-37 official (autoRetreat off): with a real choice, the pushed knight's owner picks the corner.
         if (spots.length > 1 && !auto) return ok({ type: 'knights.knightDisplaced', seat, from: c.from, vertex: c.vertex, victim, to: null, spots });
         return ok({ type: 'knights.knightDisplaced', seat, from: c.from, vertex: c.vertex, victim, to: spots[0] ?? null });

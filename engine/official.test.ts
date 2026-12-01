@@ -13,7 +13,7 @@ import { loseCity } from './modules/knights/raiders.ts';
 import { connectedRetreatSpots, knightReach, retreatSpots } from './modules/knights/pieces.ts';
 import { payTokens, fishState, fish as jsMod } from './modules/fish/index.ts';
 import { oil as oilModule, oilState } from './modules/oil/index.ts';
-import { river as riverModule, riverEdges } from './modules/river/index.ts';
+import { river as riverModule, riverEdges, riverCorners } from './modules/river/index.ts';
 
 const names = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `P${i}` }));
 
@@ -528,4 +528,31 @@ test('KNT-45 option cityRemoved (our old rule): the city is removed outright whe
   const { s, city } = pillageScene({ 'knights.cityRemoved': true });
   loseCity(s, 0, city);
   assert.equal(s.buildings[city], undefined);
+});
+
+// ---- Old saved games: reused options keep their v2 meaning ----
+
+test('old save (no rv), cityRemoved off: the pillaged city is spared when no settlement piece is free (v2 replay)', () => {
+  const { s, city } = pillageScene({ 'knights.cityRemoved': false });
+  delete s.rules.rv;
+  loseCity(s, 0, city);
+  assert.equal(s.buildings[city].kind, 'city');
+  const n = pillageScene({ 'knights.cityRemoved': false });
+  assert.ok(n.s.rules.rv);
+  loseCity(n.s, 0, n.city);
+  assert.equal(n.s.buildings[n.city].kind, 'settlement', 'a new game uses the official meaning');
+});
+
+test('river: official city upgrade pays no coin and bridges stop at 3; old save (no rv) keeps both v2 behaviors', () => {
+  const s = mk(['river']);
+  const corner = [...riverCorners(s)][0];
+  const city = (st: GameState) => riverModule.afterCommand!(st, [{ type: 'cityBuilt', seat: 0, vertex: corner }], makeRng(1));
+  assert.equal(city(s).length, 0, 'official: a city upgrade pays nothing');
+  const old = structuredClone(s);
+  delete old.rules.rv;
+  assert.equal(city(old).length, 1, 'v2: the upgrade still paid');
+  const edges = riverEdges(s);
+  const guard = (st: GameState) => { st.roads = {}; for (const e of edges.slice(0, 3)) st.roads[e] = 0; return riverModule.guard!(ready(st), 0, { type: 'placeRoad', edge: edges[3] } as Command); };
+  assert.match(String(guard(structuredClone(s))), /most bridges/);
+  assert.doesNotMatch(String(guard(old)), /most bridges/, 'v2: no limit');
 });

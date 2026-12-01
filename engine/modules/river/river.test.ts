@@ -56,7 +56,7 @@ test('RIV-10 edge case: a free Road Building road on a river side costs nothing 
   assert.equal(coins(state, 0), before + 1);
 });
 
-test('RIV-11: a settlement on a river corner pays 1 coin; upgrading it to a city pays 1 more', () => {
+test('RIV-11: a settlement on a river corner pays 1 coin; upgrading it to a city pays nothing (official; saves with no rv paid 1)', () => {
   const s0 = base();
   const corner = [...riverCorners(s0)].find((v) => s0.board.vertices[v].neighbors.every((n) => !s0.buildings[n]) && !s0.buildings[v])!;
   assert.ok(corner);
@@ -68,7 +68,7 @@ test('RIV-11: a settlement on a river corner pays 1 coin; upgrading it to a city
   s.pending = [];
   s.players[0].hand = { brick: 0, lumber: 0, wool: 0, grain: 2, ore: 3 };
   s = step(s, 0, { type: 'placeCity', vertex: corner }).state;
-  assert.equal(coins(s, 0), c0 + 2);
+  assert.equal(coins(s, 0), c0 + 1);
 });
 
 test('RIV-11: setup settlements on a river corner pay too', () => {

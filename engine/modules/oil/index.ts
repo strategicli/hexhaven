@@ -143,7 +143,7 @@ export const oil: RulesModule = {
   bot: oilBot,
   cards: { oil: 15 },
   options: {
-    officialOil: { label: 'Oil Springs rules: 3 wells (4 with 5-6 players), a hand holds at most 4 oil (6 with 5-6), a refine gives 2 of the same card, a flood every 5 refines, and sequestering 1 oil a turn (3 for a point, plus a Champion point) replaces locking away 2 (off: our old oil rules)', default: true, legacy: false },
+    officialOil: { label: 'Official oil rules: 3 wells (4 with 5-6 players), a hand holds at most 4 oil (6 with 5-6), a refine gives 2 of the same card, a flood every 5 refines, and sequestering 1 oil a turn (3 for a point, plus a Champion point) replaces locking away 2 (off: our old oil rules)', default: true, legacy: false },
     "bank.oil": { label: "Oil in the bank", default: 15, bigDefault: 21, min: 3, max: 99, adv: true, lock: true, group: "Oil" },
     disasterAt: { label: "Pollution that floods a well (official 5; the old rule used 6)", default: 5, legacy: 6, min: 2, max: 20, adv: true, lock: true, group: "Oil" },
     maxRefines: { label: "Refines per turn (official: as many as the flood counter allows; the old rule used 2)", default: 5, legacy: 2, min: 1, max: 9, adv: true, group: "Oil" },
@@ -378,7 +378,7 @@ function problem(state: GameState, seat: number, c: Command): string | null {
   const x = oilState(state);
   const hand = state.players[seat].hand;
   if (c.type === 'oil.metropolis') {
-    if (!officialOil(state)) return 'Oil metropolises need the Oil Springs rules';
+    if (!officialOil(state)) return 'Oil metropolises need the official oil rules';
     const v = (c as ModCommand).vertex as string;
     if (typeof v !== 'string' || state.buildings[v]?.kind !== 'city' || state.buildings[v].owner !== seat) return 'A metropolis must be built on one of your cities';
     if (x.metros?.[v] !== undefined) return 'That city is already a metropolis';

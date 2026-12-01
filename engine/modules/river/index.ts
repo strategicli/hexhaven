@@ -114,6 +114,14 @@ export function isPoorest(s: GameState, seat: number): boolean {
   return min !== max && purse[seat] === min && s.phase === 'main' && (s.turn > s.players.length || !opt(s, 'river', 'penaltyLater'));
 }
 
+/** Official: at most 3 bridges per player (option river.maxBridges; 0 = no limit). */
+const bridgeLimitHit = (s: GameState, seat: number): boolean => {
+  const max = opt<number>(s, 'river', 'maxBridges');
+  if (!max) return false;
+  const edges = new Set(riverEdges(s));
+  return Object.entries(s.roads).filter(([e, o]) => o === seat && edges.has(e)).length >= max;
+};
+
 export const river: RulesModule = {
   id: 'river',
   name: 'Gold River',
@@ -126,6 +134,7 @@ export const river: RulesModule = {
     "bridge.lumber": { label: "Bridge: lumber", default: 1, min: 0, max: 9, adv: true, group: "Gold River" },
     coinsPerBuild: { label: "Coins earned per settlement or city on the river", default: 1, min: 0, max: 9, adv: true, group: "Gold River" },
     bridgeCoins: { label: "Coins earned per bridge (official 3; the old rule paid the same as a settlement)", default: 3, legacy: 1, min: 0, max: 9, adv: true, group: "Gold River" },
+    maxBridges: { label: "Bridges a player may have (official 3; 0 means no limit like the old rule)", default: 3, legacy: 0, min: 0, max: 15, adv: true, group: "Gold River" },
     buyCost: { label: "Coins to buy a resource", default: 2, min: 1, max: 9, adv: true, group: "Gold River" },
     maxBuys: { label: "Coin purchases per turn", default: 2, min: 1, max: 9, adv: true, lock: true, group: "Gold River" },
     richestVp: { label: "Points for the richest player", default: 1, min: 0, max: 9, adv: true, group: "Gold River" },
@@ -147,6 +156,7 @@ export const river: RulesModule = {
   guard(state, seat, cmd) {
     if (cmd.type !== 'placeRoad' || state.phase !== 'main') return null;
     if (!riverEdges(state).includes(cmd.edge as string)) return null;
+    if (bridgeLimitHit(state, seat)) return 'You already have the most bridges allowed';
     return myPending(state, seat, 'roadBuilding') ? null : 'Roads on the river are bridges: use Build bridge';
   },
 
@@ -156,6 +166,7 @@ export const river: RulesModule = {
       const bad = needFree(state, seat);
       if (bad) return fail(bad);
       if (!riverEdges(state).includes(cmd.edge as string)) return fail('Bridges go on river sides');
+      if (bridgeLimitHit(state, seat)) return fail('You already have the most bridges allowed');
       if (!canAfford(p.hand, bridgeCost(state))) return fail("You can't afford a bridge");
       if (pieceCount(state, seat).road >= limits(state).road) return fail('No roads left');
       if (!legalRoadSpots(state, seat).includes(cmd.edge as string)) return fail("You can't build a bridge there");
@@ -219,6 +230,8 @@ export const river: RulesModule = {
         : e.type === 'settlementBuilt' && corners.has(e.vertex as string) ? 'settlement'
         : e.type === 'cityBuilt' && corners.has(e.vertex as string) ? 'city'
         : null;
+      // Official (rules version 1+): upgrading a settlement to a city pays no coin.
+      if (reason === 'city' && state.rules.rv) continue;
       if (reason) out.push({ type: 'river.coinsGained', seat: (e as { seat: number }).seat, amount: opt<number>(state, "river", reason === 'bridge' ? "bridgeCoins" : "coinsPerBuild"), reason });
     }
     return out;
@@ -227,7 +240,7 @@ export const river: RulesModule = {
   legal(state, seat) {
     if (needFree(state, seat)) return [];
     const out: Command[] = [];
-    if (canAfford(state.players[seat].hand, bridgeCost(state)) && pieceCount(state, seat).road < limits(state).road) {
+    if (canAfford(state.players[seat].hand, bridgeCost(state)) && !bridgeLimitHit(state, seat) && pieceCount(state, seat).road < limits(state).road) {
       const spots = new Set(legalRoadSpots(state, seat));
       for (const edge of riverEdges(state)) if (spots.has(edge)) out.push({ type: 'river.buildBridge', edge });
     }

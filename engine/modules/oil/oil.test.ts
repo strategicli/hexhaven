@@ -357,7 +357,7 @@ test('OIL-24 off (old rules): no metropolis command', () => {
   const g = ready();
   const v = corner(g, wells(g)[0]);
   g.state.buildings[v] = { kind: 'city', owner: 0 };
-  refused(g, 0, { type: 'oil.metropolis', vertex: v } as Command, /Oil Springs rules/);
+  refused(g, 0, { type: 'oil.metropolis', vertex: v } as Command, /official oil rules/);
   assert.ok(!legalCommands(g.state, 0).some((c) => c.type === 'oil.metropolis'));
 });
 
