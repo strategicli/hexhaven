@@ -150,7 +150,7 @@ describe('bots', () => {
       // The person has cards, but no ore: the one card the computer is short of.
       run(admin, { type: 'admin.setHand', seat: 1, hand: { brick: 0, lumber: 3, wool: 0, grain: 0, ore: 0 } });
       const cmd = chooseBotCommand(state, 0, level, rng, { botSeats: [0], humanSeats: [1], offerHumans: true });
-      assert.ok(!(cmd?.type === 'offerTrade' && cmd.to.some((t) => Object.entries(cmd.want).some(([r, n]) => state.players[t].hand[r] < (n as number)))));
+      assert.ok(!(cmd?.type === 'offerTrade' && (cmd.to ?? []).some((t) => Object.entries(cmd.want).some(([r, n]) => state.players[t].hand[r] < (n as number)))));
     }
   });
 });
