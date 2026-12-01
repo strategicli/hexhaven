@@ -80,3 +80,9 @@ or screen), **Rule set**, **Stand-in now**, **Status** (needed / in progress / d
 | Harbor badge | A small ship or dock sign with the trade ratio and resource, sitting out in the sea | Board | base | cream disc with the resource picture and a gold stem (from main), pushed off the coast | partly done |
 | Sound and bell icons | Speaker on/off and a speed (clock) mark for the header | Room header | base | emoji bell and clock | needed |
 | Hourglass for computer turns | A sand timer that can flip, one color | Status bar | base | Phosphor `hourglass` icon | needed |
+| City building | A proper city: tall town hall or walled block with one big roof and one small, readable at 30 px in every player colour (must not look like the house) | Board, confirm preview | base | two-peaked outline polygon in `Board.tsx` (`CITY`) | needed |
+| Robber (bigger) | Redo the robber so it reads at about 44 px beside a number disc, light edge so it shows on dark tiles | Board | base | the old robber picture drawn larger | needed |
+| Struck-out number | A cross or chain mark for the number under the robber (now a faded disc with a red line through it) | Board | base | red line in `Board.tsx` (`.strike`) | needed |
+| Alert pop-ups | Small card-steal, robber and turn-change icons for the toast pop-ups | Top of screen | base | text only | needed |
+| Trade badge | A small coin or envelope badge on the Trade tab when an offer arrives | Tab bar | base | red count dot with a pulse | needed |
+| Dice chart | A bell-curve illustration frame for the victory screen | Victory screen | base | plain SVG bars and a dashed line (`RollChart` in `Game.tsx`) | needed |

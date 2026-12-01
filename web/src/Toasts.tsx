@@ -24,6 +24,7 @@ export function toastsFor(evs: (GameEvent | undefined)[], view: RoomView, me: nu
       else if (e.seat === me) out.push({ text: `You took a ${card} from ${name(e.victim)}`, tone: 'good' });
       else out.push({ text: `${name(e.seat)} took a card from ${name(e.victim)}`, tone: 'info' });
     } else if (e.type === 'robberMoved') {
+      if (e.seat === me) continue; // I just moved it myself
       const tile = tileName(state.board.hexes.find((h) => h.id === e.hex));
       out.push({ text: `${name(e.seat)} moved the robber to ${tile}`, tone: e.victims.includes(me ?? -1) ? 'bad' : 'info' });
     } else if (e.type === 'turnEnded') {

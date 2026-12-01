@@ -219,6 +219,7 @@ test('one human plus three Hard bots, played through the UI to a winner', async 
           await myTurnActions();
         }
         await click('primary-button');
+        await click('end-confirm'); // ending the turn asks "Yes, end turn?"
         await page.waitForTimeout(300);
       } else {
         await page.waitForTimeout(300);

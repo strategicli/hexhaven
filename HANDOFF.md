@@ -143,3 +143,13 @@ the numbers with discs on or off; rule-set cards keep their emoji where no art e
 ## Drawer
 
 Phone layout (under 900 px) is a bottom sheet: handle + hand + primary button + tabs; peek / half / full; tapping the handle cycles, dragging snaps; tapping a tab opens half; choosing a build item drops back to peek. Desktop unchanged. Zoom controls moved to the top of the board on phones. Code: Game.tsx (snap state) and the end of styles.css. Nothing left.
+
+## Polish 2 (branch `v2/polish2`, from `v2/integrate`)
+
+Done: city icon (two roofs); robber 44 px beside the number, number under it faded and struck; toasts and log highlights for stolen card, robber moved, turn ended (`Toasts.tsx`, `useAlerts` in Room.tsx); End turn asks first (`end-confirm`); End turn small, in the points row; off-turn "Make an offer to <current player>" (Composer `offTurn`), Trade tab badge and pulse; victory-screen dice chart (`state.rollCounts`, counted in the `rolled` reducer, so old games rebuild it on replay); hidden points and card counts in the player strip; Build tab shows discounted prices (`costOf`); the phone drawer lifts itself from peek to half when an offer or card pick for me arrives.
+
+**Hidden information is now per seat on the server.** `viewState(state, seat)` / `viewEvent(event, state, seat)` (engine/game.ts) are what `Rooms.viewFor(code, token)` sends: other hands become one count under the key `?`, other players dev cards a plain count (hidden victory-point cards stay hidden until the game is over), the dev deck a count, a stolen card is named only for thief and victim, a bought dev card only for the buyer (others get a Knight stand-in so counts still add up). The browser re-runs `viewState` after replaying an event, so the hidden state stays consistent. The SSE stream takes `?token=`. `Rooms.view(code)` is the unhidden server/test view; never send it to a person.
+
+Limits: game export keeps stolen-card and bought-card identities (a file must replay), but now blanks an unrevealed caravan vote (`publicEvent`); importing a file saved mid-vote loses that vote. Module secrets other than the caravan vote (Keeps and Raiders progress cards, Fortune Deck order in `dice.extra`) are not hidden yet. A game over shows every dev card. The Gentle start skipped 7s are not counted in the dice chart.
+
+Tests: `engine/secrets.test.ts`, `server/secrets.test.ts`, `e2e/polish2.spec.ts` (writes screenshots to `C:/dev/_scratch/hexhaven-polish2-shots`; set `E2E_PORT` if another run holds 18321).

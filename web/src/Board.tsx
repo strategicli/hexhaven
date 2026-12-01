@@ -175,9 +175,9 @@ export function Board({ state, targets, ghost, discs = true, onVertex, onEdge, o
               </g>
             )}
             {blocked && (
-              <g class="robber" data-testid="robber" transform={`translate(${cx + SIZE * 0.3},${cy + SIZE * 0.2})`}>
-                {/* big enough to spot at a glance, standing at the foot of the number so it stays readable */}
-                <image href={art('robber')} x={-24} y={-26} width={48} height={48} />
+              <g class="robber" data-testid="robber" transform={`translate(${cx + SIZE * 0.66},${cy + SIZE * 0.38})`}>
+                {/* big enough to spot at a glance, standing beside the number so it stays readable */}
+                <image href={art('robber')} x={-22} y={-26} width={44} height={44} />
               </g>
             )}
           </g>
