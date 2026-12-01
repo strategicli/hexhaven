@@ -1,4 +1,4 @@
-﻿// Event-sourced game core.
+// Event-sourced game core.
 //
 //   decide(state, actor, command) -> events   (validation; may use randomness)
 //   apply(state, event)           -> state    (pure fold; never random)

@@ -1,4 +1,4 @@
-﻿// Desert Caravans (caravan). Owner: workstream D. Rules: docs/EXPANSIONS.md "Desert Caravans" (CAR-*).
+// Desert Caravans (caravan). Owner: workstream D. Rules: docs/EXPANSIONS.md "Desert Caravans" (CAR-*).
 //
 // Flow: a home built in the main game (settlement or city) opens one `caravan.vote` prompt per
 // seat (pushed by `after`, seat order). Each vote is stored in state.ext.caravan.vote. When the

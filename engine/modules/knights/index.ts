@@ -1,4 +1,4 @@
-﻿// Keeps & Raiders (knights). Owner: workstream B. Rules: docs/EXPANSIONS.md "Keeps & Raiders".
+// Keeps & Raiders (knights). Owner: workstream B. Rules: docs/EXPANSIONS.md "Keeps & Raiders".
 // Files: state.ts (shape + helpers), progress.ts (card decks).
 
 import type { Command, DecideResult, GameEvent, GameState, Hand, ModPending } from '../../types.ts';

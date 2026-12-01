@@ -1,4 +1,4 @@
-﻿// 5-6 players: the lobby, the 30-tile board, the Special Building Phase prompt (with computers passing),
+// 5-6 players: the lobby, the 30-tile board, the Special Building Phase prompt (with computers passing),
 // and a 6-player Open Seas map. Screenshots go to C:\dev\_scratch\hexhaven-six-shots (or SIX_SHOTS).
 
 import { expect, test, type Page } from '@playwright/test';

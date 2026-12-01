@@ -1,4 +1,4 @@
-﻿// Fisherfolk (fish). Rules: docs/EXPANSIONS.md "Fisherfolk" (FSH-1 .. FSH-18).
+// Fisherfolk (fish). Rules: docs/EXPANSIONS.md "Fisherfolk" (FSH-1 .. FSH-18).
 // Fish are a private count (state.ext.fish.fish[seat]), not cards. The bag order lives in
 // board.ext.fish.bag (static, FSH-4); its draw index, discard pile, the old boot and the
 // counts live in state.ext.fish. Every draw is an event, so replay never re-rolls.
