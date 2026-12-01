@@ -4,6 +4,7 @@
 // count and each player's reserve tokens live in state.ext.oil.
 
 import type { RulesModule } from '../api.ts';
+import { oilBot } from './bot.ts';
 import { fail, needFree, ok, opt, optionValue } from "../api.ts";
 import { hexNeighbors, hexId } from '../../board.ts';
 import { shuffle } from '../../rng.ts';
@@ -67,6 +68,7 @@ export const oil: RulesModule = {
   name: 'Oil Wells',
   blurb: 'Oil to refine or lock away for points, but too much refining brings disasters.',
   group: 'addon',
+  bot: oilBot,
   cards: { oil: 15 },
   options: {
     officialOil: { label: 'Oil Springs rules: 3 wells (4 with 5-6 players), a hand holds at most 4 oil (6 with 5-6), a refine gives 2 of the same card, a flood every 5 refines, and sequestering 1 oil a turn (3 for a point, plus a Champion point) replaces locking away 2 (off: our old oil rules)', default: true, legacy: false },

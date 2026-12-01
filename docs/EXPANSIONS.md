@@ -6,7 +6,7 @@ A **rule set** is an optional bundle of extra rules that a host can switch on in
 
 Important facts for builders:
 
-- **Humans only.** A room with any rule set on has no computer players. Never write bot strategy. But every legal action must be listable by the module's `legal(state, seat)` so the random fuzz tester can play it. Where an action has a huge choice space, the table says how to sample (default: list at most 20 sampled commands, always include the cheapest and at least one that is valid in every state where any is valid).
+- **Computer players (v3).** Computers play every rule set. A module may add `bot` (engine/modules/api.ts `ModuleBot`, file engine/modules/<id>/bot.ts); any prompt without a handler falls back to a random legal command. Every legal action must be listable by the module's `legal(state, seat)` so the random fuzz tester can play it. Where an action has a huge choice space, the table says how to sample (default: list at most 20 sampled commands, always include the cheapest and at least one that is valid in every state where any is valid).
 - **Original names only.** Use the player-facing names exactly as written below. Do not add outside product names to code, copy, or tests.
 - **Rule ids.** Every rule is numbered with its set's prefix (SEA-1, KNT-12, ...). Tests and code comments should cite them.
 - **Ids in tables are suggestions.** Command ids, event ids and prompt ids are prefixed with the module id. Builders may rename them, but must keep the prefix and keep the field names `vertex`, `edge`, `hex`, `from` for board spots so the UI makes those spots tappable automatically.

@@ -77,7 +77,9 @@ export interface HouseRules {
   /** Gentle start: a 7 is re-rolled automatically until every player has finished 2 turns. */
   gentleStart?: boolean;
   /** Room default for how fast computer moves play out on screen (each player can override it for themselves). */
-  botSpeed?: 'normal' | 'fast' | 'instant';
+  botSpeed?: 'slowest' | 'slow' | 'normal' | 'fast' | 'instant';
+  /** Medium and Hard computers may offer a trade to a person on their own turn. Absent = on. */
+  botOffers?: boolean;
   /** Lobby only: three seeds (tiles, numbers, harbors) that fix the random board, so the preview matches the game. */
   boardSeeds?: [number, number, number];
   /** Lobby only: players other than the host may shuffle the board preview. */

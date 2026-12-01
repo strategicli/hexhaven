@@ -4,6 +4,7 @@
 // counts live in state.ext.fish. Every draw is an event, so replay never re-rolls.
 
 import type { RulesModule } from '../api.ts';
+import { fishBot } from './bot.ts';
 import { fail, isOn, needFree, ok, opt } from '../api.ts';
 import { buildGraph, hexCenter, hexCornerKeys, hexId, hexNeighbors } from '../../board.ts';
 import { shuffle, type Rng } from '../../rng.ts';
@@ -149,6 +150,7 @@ export const fish: RulesModule = {
     bag2: { label: "Two-fish tokens in the bag", default: 10, min: 1, max: 30, adv: true, lock: true, group: "Fish" },
     bag3: { label: "Three-fish tokens in the bag", default: 8, min: 1, max: 30, adv: true, lock: true, group: "Fish" },
   },
+  bot: fishBot,
 
   // ---- setup (FSH-1 .. FSH-4) ----
   board(board, { rng, players, rules }) {

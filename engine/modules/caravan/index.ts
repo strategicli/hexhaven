@@ -9,6 +9,7 @@
 // so a winner always has at least one side.
 
 import type { RulesModule } from '../api.ts';
+import { caravanBot } from './bot.ts';
 import { dropPending, fail, myPending, ok, opt } from '../api.ts';
 import { hexCornerKeys } from '../../board.ts';
 import { canAfford, refreshLongestRoad as refreshLongest, seatAtTurn } from '../../rules.ts';
@@ -133,6 +134,7 @@ export const caravan: RulesModule = {
     camels: { label: 'Camels in the supply', default: 22, min: 3, max: 60, adv: true, lock: true, group: 'Caravans' },
     maxVp: { label: 'Most points a player can earn from camels', default: 3, min: 0, max: 20, adv: true, group: 'Caravans' },
   },
+  bot: caravanBot,
 
   board(board) {
     if (board.ext?.caravan?.oasis) return board;

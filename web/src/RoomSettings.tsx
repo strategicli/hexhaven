@@ -1,6 +1,5 @@
 // Lobby "Game rules" box: the host switches rule sets (and their options, and a fixed
-// board) on or off before the game starts. Rule sets are humans-only, so they are locked
-// while computer players are seated, and the add-computer box hides while any is on.
+// board) on or off before the game starts. Computer players can play any rule set.
 
 import { useState } from 'preact/hooks';
 import { MODULES, SCENARIOS, type HouseRules, type ModuleId } from '../../engine/index.ts';
@@ -24,7 +23,6 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
   const [draft, setDraft] = useState<Partial<HouseRules> | null>(null);
   const rules = draft ?? room.rules;
   const on = rules.modules ?? [];
-  const hasBots = room.seats.some((s) => s.bot);
   const save = (next: Partial<HouseRules>) =>
     run(async () => {
       setDraft(next);
@@ -123,18 +121,23 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
         </label>
         <label class="check">
           <span class="small">Computer speed (everyone can change it for themselves)</span>
-          <select data-testid="rule-botSpeed" value={rules.botSpeed ?? 'normal'} onChange={(e) => save({ ...rules, botSpeed: e.currentTarget.value as 'normal' | 'fast' | 'instant' })}>
+          <select data-testid="rule-botSpeed" value={rules.botSpeed ?? 'normal'} onChange={(e) => save({ ...rules, botSpeed: e.currentTarget.value as NonNullable<HouseRules['botSpeed']> })}>
+            <option value="slowest">Slowest</option>
+            <option value="slow">Slow</option>
             <option value="normal">Normal</option>
             <option value="fast">Fast</option>
             <option value="instant">Instant</option>
           </select>
         </label>
         <label class="check">
+          <input type="checkbox" data-testid="rule-botOffers" checked={rules.botOffers !== false} onChange={() => save({ ...rules, botOffers: rules.botOffers === false })} />
+          <span><b>Computers offer you trades</b> <span class="muted small">On their turn, Medium and Hard computers may offer you a card swap. You can accept, decline or counter.</span></span>
+        </label>
+        <label class="check">
           <input type="checkbox" data-testid="rule-anyoneShuffle" checked={!!rules.anyoneShuffle} onChange={() => save({ ...rules, anyoneShuffle: !rules.anyoneShuffle })} />
           <span class="small">Let everyone shuffle the board, not just the host</span>
         </label>
       </fieldset>
-      {hasBots && <p class="muted small">Computer players only know the base game. Remove them to switch on extra rules.</p>}
       {GROUPS.map(({ group, title }) => (
         <fieldset key={group} class="rules-group">
           <legend>{title}</legend>
@@ -144,7 +147,7 @@ export function RoomSettings({ room, code, isAdmin, onChanged }: { room: RoomVie
             return (
               <div key={id} class="rule-row">
                 <label class="check">
-                  <input type="checkbox" data-testid={`rule-${id}`} checked={checked} disabled={hasBots} onChange={() => toggle(id)} />
+                  <input type="checkbox" data-testid={`rule-${id}`} checked={checked} onChange={() => toggle(id)} />
                   <span><b>{m.name}</b> <span class="muted small">{m.blurb}</span></span>
                 </label>
                 {checked && Object.entries(m.options ?? {}).filter(([, o]) => !o.adv).map(([k, o]) => {

@@ -16,8 +16,11 @@
 import { edgeKey } from './board.ts';
 import { decide, legalCommands } from './game.ts';
 import { makeRng, type Rng } from './rng.ts';
+import { activeModules, moduleById } from './modules/index.ts';
 import {
   canAfford,
+  cardKinds,
+  costOf,
   devPlayable,
   handTotal,
   legalCitySpots,
@@ -49,6 +52,16 @@ export const BOT_LEVELS: readonly BotLevel[] = ['easy', 'medium', 'hard'];
 export interface BotOptions {
   /** Seats that are computers. Hard only offers player trades to these (a human may never answer). Default: everyone. */
   botSeats?: readonly number[];
+  /** People at the table. When set (and `offerHumans`), Medium and Hard may send them a trade offer on their own turn. */
+  humanSeats?: readonly number[];
+  /** Room option "Computers offer you trades". */
+  offerHumans?: boolean;
+  /** Seats that already sent a trade offer to a person this turn (never a second one). Computed by the server from the log. */
+  offered?: ReadonlySet<number>;
+  /** Ids of open offers that waited too long for an answer. The offering bot withdraws them and moves on. */
+  expired?: ReadonlySet<number>;
+  /** Seats that play the core plan only and ignore rule-set helpers (the sim uses this to measure what the helpers add). */
+  plain?: ReadonlySet<number>;
 }
 
 // ---- board knowledge (cached per board) ---------------------------------------
@@ -61,10 +74,10 @@ interface Geo {
 }
 const geoCache = new WeakMap<object, Geo>();
 
-const pipsOf = (n: number | null) => (n ? 6 - Math.abs(7 - n) : 0);
+export const pipsOf = (n: number | null) => (n ? 6 - Math.abs(7 - n) : 0);
 const zero = (): Prod => ({ brick: 0, lumber: 0, wool: 0, grain: 0, ore: 0 });
 
-function geo(board: Board): Geo {
+export function geo(board: Board): Geo {
   let g = geoCache.get(board.hexes);
   if (g) return g;
   g = { hex: new Map(board.hexes.map((h) => [h.id, h])), prod: new Map(), ports: new Map() };
@@ -84,10 +97,10 @@ function geo(board: Board): Geo {
   return g;
 }
 
-const sum = (p: Record<string, number>) => Object.values(p).reduce((a, b) => a + b, 0);
+export const sum = (p: Record<string, number>) => Object.values(p).reduce((a, b) => a + b, 0);
 
 /** Pips per resource across a seat's buildings (cities count double). */
-function production(state: GameState, seat: number): Prod {
+export function production(state: GameState, seat: number): Prod {
   const g = geo(state.board);
   const out = zero();
   for (const [v, b] of Object.entries(state.buildings)) {
@@ -98,7 +111,7 @@ function production(state: GameState, seat: number): Prod {
   return out;
 }
 
-function vertexOpen(state: GameState, v: string): boolean {
+export function vertexOpen(state: GameState, v: string): boolean {
   if (state.buildings[v]) return false;
   return state.board.vertices[v].neighbors.every((n) => !state.buildings[n]);
 }
@@ -107,7 +120,7 @@ function vertexOpen(state: GameState, v: string): boolean {
 
 const WEIGHT: Prod = { brick: 1.0, lumber: 1.0, wool: 0.7, grain: 1.25, ore: 1.2 };
 
-function siteValue(state: GameState, seat: number, v: string, level: BotLevel): number {
+export function siteValue(state: GameState, seat: number, v: string, level: BotLevel): number {
   const g = geo(state.board);
   const p = g.prod.get(v)!;
   const mine = production(state, seat);
@@ -141,7 +154,7 @@ interface Target {
 }
 
 /** Open settlement spots within `maxDist` new roads of `seat`'s network (or of `from`). */
-function expansion(state: GameState, seat: number, from?: string[], maxDist = 3): Target[] {
+export function expansion(state: GameState, seat: number, from?: string[], maxDist = 3): Target[] {
   const board = state.board;
   const dist = new Map<string, number>();
   const first = new Map<string, string | null>();
@@ -180,7 +193,7 @@ function expansion(state: GameState, seat: number, from?: string[], maxDist = 3)
   return out;
 }
 
-function bestTarget(state: GameState, seat: number, level: BotLevel, from?: string[], minDist = 1): (Target & { value: number }) | null {
+export function bestTarget(state: GameState, seat: number, level: BotLevel, from?: string[], minDist = 1): (Target & { value: number }) | null {
   const roadsLeft = PIECE_LIMITS.road - pieceCount(state, seat).road;
   let best: (Target & { value: number }) | null = null;
   for (const t of expansion(state, seat, from)) {
@@ -193,15 +206,15 @@ function bestTarget(state: GameState, seat: number, level: BotLevel, from?: stri
 
 // ---- small hand helpers ----------------------------------------------------------
 
-const add = (a: Hand, b: Hand): Hand => {
+export const add = (a: Hand, b: Hand): Hand => {
   const out = { ...a };
   for (const [r, n] of Object.entries(b)) out[r] = (out[r] ?? 0) + n;
   return out;
 };
-const times = (a: Hand, k: number): Hand => Object.fromEntries(Object.entries(a).map(([r, n]) => [r, n * k]));
+export const times = (a: Hand, k: number): Hand => Object.fromEntries(Object.entries(a).map(([r, n]) => [r, n * k]));
 
 /** Cards still missing for `cost`. */
-function short(hand: Hand, cost: Hand): number {
+export function short(hand: Hand, cost: Hand): number {
   let s = 0;
   for (const [r, n] of Object.entries(cost)) s += Math.max(0, n - (hand[r] ?? 0));
   return s;
@@ -237,8 +250,8 @@ function bankTradeToward(state: GameState, seat: number, cost: Hand, partialAt =
 
 const canBuy = (state: GameState, seat: number) => DEV_CARDS.some((c) => state.devDeck[c] > 0);
 const hasPlayable = (state: GameState, seat: number, c: (typeof DEV_CARDS)[number]) => devPlayable(state, seat, c) > 0 && !state.devPlayedThisTurn;
-const vp = (state: GameState, s: number) => victoryPoints(state, s);
-const leaderVp = (state: GameState, seat: number) => Math.max(...state.players.filter((p) => p.seat !== seat).map((p) => vp(state, p.seat)));
+export const vp = (state: GameState, s: number) => victoryPoints(state, s);
+export const leaderVp = (state: GameState, seat: number) => Math.max(...state.players.filter((p) => p.seat !== seat).map((p) => vp(state, p.seat)));
 
 // ---- goals -----------------------------------------------------------------------
 
@@ -252,7 +265,7 @@ interface Goal {
   score: number;
 }
 
-function longRoadPlan(state: GameState, seat: number): { edge: string; need: number } | null {
+export function longRoadPlan(state: GameState, seat: number): { edge: string; need: number } | null {
   if (state.longestRoad === seat) return null;
   const pieces = pieceCount(state, seat);
   if (pieces.road < 3) return null;
@@ -347,14 +360,14 @@ function mediumGoal(state: GameState, seat: number): { cost: Hand; step: Command
 }
 
 /** What a bot is currently saving for (cost of its next step). */
-function wantedCost(state: GameState, seat: number, level: BotLevel): Hand {
+export function wantedCost(state: GameState, seat: number, level: BotLevel): Hand {
   if (level === 'hard') return hardGoals(state, seat)[0]?.stepCost ?? COSTS.devCard;
   return mediumGoal(state, seat).cost;
 }
 
 // ---- robber -----------------------------------------------------------------------
 
-function robberHex(state: GameState, seat: number, level: BotLevel): string {
+export function robberHex(state: GameState, seat: number, level: BotLevel): string {
   const g = geo(state.board);
   const maxVp = leaderVp(state, seat);
   let best = '';
@@ -387,23 +400,59 @@ function stealVictim(state: GameState, victims: number[]): number {
 
 // ---- discard -----------------------------------------------------------------------
 
-function discardCards(state: GameState, seat: number, count: number, level: BotLevel): Hand {
+export function discardCards(state: GameState, seat: number, count: number, level: BotLevel): Hand {
   const hand = { ...state.players[seat].hand };
   const need = wantedCost(state, seat, level);
   const mine = production(state, seat);
   const cards: Hand = {};
   for (let i = 0; i < count; i++) {
-    let pick: Resource | null = null;
+    let pick: string | null = null;
     let pickScore = -1e9;
-    for (const r of RESOURCES) {
-      if (hand[r] <= 0) continue;
-      const score = (hand[r] - (need[r] ?? 0)) * 10 + mine[r] * 0.1; // spare cards first; among equals, drop what we already produce
+    for (const r of cardKinds(state)) {
+      if (!(hand[r] > 0)) continue;
+      // Spare cards first; among equals, drop what we already produce. A rule set's own card (oil, paper...) is kept longer the more it is worth.
+      const score = (RESOURCES as readonly string[]).includes(r)
+        ? (hand[r] - (need[r] ?? 0)) * 10 + mine[r as Resource] * 0.1
+        : (hand[r] - (cardValue(state, seat, r) ?? 1)) * 10;
       if (score > pickScore) (pick = r), (pickScore = score);
     }
     hand[pick!]--;
     cards[pick!] = (cards[pick!] ?? 0) + 1;
   }
   return cards;
+}
+
+// ---- rule-set helpers (ModuleBot, see engine/modules/api.ts) ------------------------------
+
+/** Rule sets switched on that bring computer-player helpers. */
+const botModules = (state: GameState) => activeModules(state.rules).filter((m) => m.bot);
+
+/** What a rule set says a card of its own is worth to this seat (undefined: nobody knows it, treat as an ordinary card). */
+export function cardValue(state: GameState, seat: number, card: string): number | undefined {
+  for (const m of botModules(state)) {
+    const v = m.bot!.cardValue?.(state, seat, card);
+    if (v !== undefined) return v;
+  }
+  return undefined;
+}
+
+/** Moves the active rule sets want to make now, best-informed first. Easy never calls this. */
+function moduleTurns(state: GameState, seat: number, level: BotLevel, rng: Rng): Command[] {
+  const out: Command[] = [];
+  for (const m of botModules(state)) {
+    const c = m.bot!.turn?.(state, seat, level, rng);
+    if (c) out.push(c);
+  }
+  return out;
+}
+
+/** Resources this seat lacks for what it is saving for (biggest gap first), then the rest (the ones it makes least of first). For picks of a free resource. */
+export function neededResources(state: GameState, seat: number, level: BotLevel): Resource[] {
+  const want = wantedCost(state, seat, level);
+  const hand = state.players[seat].hand;
+  const mine = production(state, seat);
+  const gap = (r: Resource) => (want[r] ?? 0) - hand[r];
+  return [...RESOURCES].sort((a, b) => gap(b) - gap(a) || mine[a] - mine[b]);
 }
 
 // ---- incoming trade -----------------------------------------------------------------
@@ -419,9 +468,16 @@ function respond(state: GameState, seat: number, level: BotLevel, rng: Rng): Com
   const theirs = vp(state, offer.from);
   if (theirs >= win - 2 && theirs >= vp(state, seat)) return reply(false); // don't feed someone near winning
   const cost = wantedCost(state, seat, level);
+  const extra = Object.keys(offer.give).concat(Object.keys(offer.want)).filter((k) => !(RESOURCES as readonly string[]).includes(k));
   const after = add(Object.fromEntries(RESOURCES.map((r) => [r, me.hand[r] - (offer.want[r] ?? 0)])), offer.give);
   const s0 = short(me.hand, cost);
   const s1 = short(after, cost);
+  // A rule set's own cards (oil, paper...) count at what that rule set says they are worth.
+  if (extra.length) {
+    const delta = extra.reduce((a, k) => a + ((offer.give[k] ?? 0) - (offer.want[k] ?? 0)) * (cardValue(state, seat, k) ?? 1), 0);
+    if (s1 < s0 && delta >= -0.5) return reply(true);
+    return reply(s1 <= s0 && delta > 0.3 && theirs <= vp(state, seat));
+  }
   if (s1 < s0) return reply(true);
   // Even trades that don't hurt: take them only when we gain cards and they aren't ahead of us.
   if (level === 'hard' && s1 === s0 && handTotal(offer.give) > handTotal(offer.want) && theirs <= vp(state, seat)) return reply(true);
@@ -430,15 +486,16 @@ function respond(state: GameState, seat: number, level: BotLevel, rng: Rng): Com
 
 // ---- proposals ------------------------------------------------------------------------
 
-const pickOne = <T>(rng: Rng, xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)];
+export const pickOne = <T>(rng: Rng, xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)];
 
 /** Candidate commands in order of preference, or null when the seat should simply wait. */
 function propose(state: GameState, seat: number, level: BotLevel, rng: Rng, opts: BotOptions): Command[] | null {
+  const modTurns = (s: GameState, st: number, l: BotLevel, r: Rng): Command[] => (opts.plain?.has(st) ? [] : moduleTurns(s, st, l, r));
   const me = state.players[seat];
   const myDiscard = state.pending.find((p) => p.kind === 'discard' && p.seat === seat);
   if (myDiscard?.kind === 'discard') {
     if (level === 'easy') return legalCommands(state, seat).filter((c) => c.type === 'discard').sort(() => rng() - 0.5);
-    return [{ type: 'discard', cards: discardCards(state, seat, myDiscard.count, level) }];
+    return [...modTurns(state, seat, level, rng), { type: 'discard', cards: discardCards(state, seat, myDiscard.count, level) }];
   }
   if (state.pending.some((p) => p.kind === 'discard')) return null;
 
@@ -448,6 +505,7 @@ function propose(state: GameState, seat: number, level: BotLevel, rng: Rng, opts
     if (state.orderRoll && !state.orderRoll.fin) return [{ type: 'rollOrder' }];
     const legal = legalCommands(state, seat);
     if (level === 'easy') return legal.sort(() => rng() - 0.5);
+    const mods = modTurns(state, seat, level, rng); // e.g. Open Seas: a ship as the second starting road
     if (!state.setup!.vertex) {
       return legalSettlementSpots(state, seat)
         .map((v) => [v, siteValue(state, seat, v, level)] as const)
@@ -459,14 +517,14 @@ function propose(state: GameState, seat: number, level: BotLevel, rng: Rng, opts
     const t = bestTarget(state, seat, level, [at], 1);
     const edges = legalRoadSpots(state, seat);
     const lead = edges.filter((e) => e === t?.first);
-    return [...lead, ...edges.filter((e) => e !== t?.first)].map((edge) => ({ type: 'placeRoad', edge }));
+    return [...mods, ...[...lead, ...edges.filter((e) => e !== t?.first)].map((edge): Command => ({ type: 'placeRoad', edge }))];
   }
 
   // ---- prompts for this seat ----
   const mine = state.pending.find((p) => p.seat === seat);
   if (mine?.kind === 'moveRobber') {
     if (level === 'easy') return legalCommands(state, seat).sort(() => rng() - 0.5);
-    return [{ type: 'moveRobber', hex: robberHex(state, seat, level) }];
+    return [...modTurns(state, seat, level, rng), { type: 'moveRobber', hex: robberHex(state, seat, level) }]; // a rule set may prefer its own piece (the pirate)
   }
   if (mine?.kind === 'steal') {
     if (level === 'easy') return [{ type: 'steal', victim: pickOne(rng, mine.victims) }];
@@ -482,6 +540,11 @@ function propose(state: GameState, seat: number, level: BotLevel, rng: Rng, opts
     if (t?.first) lead.push(t.first);
     return [...lead, ...edges].map((edge) => ({ type: 'placeRoad', edge }));
   }
+  // A prompt that belongs to a rule set goes to that rule set's bot; with no answer from it (or on Easy), any legal reply, so a computer never stalls.
+  if (mine && mine.kind.includes('.')) {
+    const answer = level === 'easy' || opts.plain?.has(seat) ? null : moduleById(mine.kind.split('.')[0])?.bot?.prompt?.(state, seat, mine, level, rng);
+    return [...(answer ? [answer] : []), ...legalCommands(state, seat).sort(() => rng() - 0.5)];
+  }
   if (state.pending.length) return null;
 
   // ---- answer trade offers aimed at us ----
@@ -495,12 +558,53 @@ function propose(state: GameState, seat: number, level: BotLevel, rng: Rng, opts
   if (!state.hasRolled) {
     const out: Command[] = [];
     const robberHere = Object.entries(state.buildings).some(([v, b]) => b.owner === seat && state.board.vertices[v].hexes.includes(state.board.robber) && pipsOf(geo(state.board).hex.get(state.board.robber)!.number) >= 3);
+    if (level !== 'easy') out.push(...modTurns(state, seat, level, rng));
     if (level !== 'easy' && hasPlayable(state, seat, 'knight') && robberHere) out.push({ type: 'playKnight' });
     out.push({ type: 'roll' });
     return out;
   }
   if (level === 'easy') return easyTurn(state, seat, rng);
-  return level === 'medium' ? mediumTurn(state, seat) : hardTurn(state, seat, opts);
+  // Offers on the table: confirm a yes, withdraw one that waited too long, or wait for the answers.
+  const talk = settleOffers(state, seat, opts);
+  if (talk.wait) return talk.cmds.length ? talk.cmds : null;
+  const plan = level === 'medium' ? mediumTurn(state, seat, opts) : hardTurn(state, seat, opts);
+  return [...talk.cmds, ...modTurns(state, seat, level, rng), ...plan];
+}
+
+/** Trade offers this seat is part of: the commands to try first, and whether to hold the turn until a person answers. */
+function settleOffers(state: GameState, seat: number, opts: BotOptions): { cmds: Command[]; wait: boolean } {
+  const cmds: Command[] = [];
+  let wait = false;
+  const humans = (s: number) => opts.humanSeats?.includes(s) ?? false;
+  for (const o of state.offers) {
+    const mineOffer = o.from === seat;
+    // My own offer, or a counter a person sent me that I accepted and they now have to confirm.
+    if (!mineOffer && !(o.counterOf !== undefined && o.to.includes(seat) && o.responses[seat] === 'accept' && humans(o.from))) continue;
+    const yes = Object.entries(o.responses).filter(([, r]) => r === 'accept').map(([s]) => +s);
+    if (mineOffer && yes.length) {
+      yes.sort((a, b) => vp(state, a) - vp(state, b));
+      cmds.push({ type: 'confirmTrade', offerId: o.id, with: yes[0] });
+    } else if (opts.expired?.has(o.id)) {
+      if (mineOffer) cmds.push({ type: 'cancelTrade', offerId: o.id }); // waited long enough: withdraw it
+    } else if (mineOffer ? o.to.some((t) => o.responses[t] === undefined) : true) {
+      wait = true;
+    }
+  }
+  return { cmds, wait };
+}
+
+/** One 1-for-1 offer to the people at the table for a card we are short of, if it is worth asking. */
+function offerToHumans(state: GameState, seat: number, want: Hand, opts: BotOptions): Command | null {
+  if (!opts.offerHumans || opts.offered?.has(seat) || state.offers.some((o) => o.from === seat)) return null;
+  const hand = state.players[seat].hand;
+  const win = state.rules.victoryPoints;
+  const to = (opts.humanSeats ?? []).filter((s) => s !== seat && vp(state, s) < win - 2 && handTotal(state.players[s].hand) > 0);
+  const missing = RESOURCES.filter((r) => hand[r] < (want[r] ?? 0));
+  const spare = RESOURCES.filter((r) => hand[r] - (want[r] ?? 0) >= 1);
+  if (!to.length || !missing.length || !spare.length || short(hand, want) > 2) return null;
+  const mine = production(state, seat);
+  const give = spare.sort((a, b) => hand[b] - (want[b] ?? 0) - (hand[a] - (want[a] ?? 0)) || mine[b] - mine[a])[0];
+  return { type: 'offerTrade', give: { [give]: 1 }, want: { [missing[0]]: 1 }, to };
 }
 
 // ---- easy ------------------------------------------------------------------------------
@@ -557,7 +661,7 @@ function devPlays(state: GameState, seat: number, want: Hand, level: BotLevel): 
   return out;
 }
 
-function mediumTurn(state: GameState, seat: number): Command[] {
+function mediumTurn(state: GameState, seat: number, opts: BotOptions): Command[] {
   const goal = mediumGoal(state, seat);
   const out: Command[] = devPlays(state, seat, goal.cost, 'medium');
   const me = state.players[seat];
@@ -574,6 +678,8 @@ function mediumTurn(state: GameState, seat: number): Command[] {
     if (t?.first) out.push({ type: 'placeRoad', edge: t.first });
   }
   if (canBuy(state, seat)) out.push({ type: 'buyDevCard' });
+  const human = canAfford(me.hand, goal.cost) ? null : offerToHumans(state, seat, goal.cost, opts);
+  if (human) out.push(human);
   const trade = bankTradeToward(state, seat, goal.cost);
   if (trade) out.push(trade);
   // Cards piling up: convert any spare to something useful rather than risk a 7.
@@ -587,29 +693,21 @@ function mediumTurn(state: GameState, seat: number): Command[] {
 
 // ---- hard ------------------------------------------------------------------------------
 
-function hardTurn(state: GameState, seat: number, opts: BotOptions): Command[] | null {
+function hardTurn(state: GameState, seat: number, opts: BotOptions): Command[] {
   const me = state.players[seat];
   const goals = hardGoals(state, seat);
   const top = goals[0];
   const want = top?.stepCost ?? COSTS.devCard;
   const out: Command[] = devPlays(state, seat, want, 'hard');
 
-  // Own open offers: take an accepted one; wait if answers are still coming.
-  const mine = state.offers.filter((o) => o.from === seat);
-  for (const o of mine) {
-    const yes = Object.entries(o.responses).filter(([, r]) => r === 'accept').map(([s]) => +s);
-    if (yes.length) {
-      yes.sort((a, b) => vp(state, a) - vp(state, b));
-      out.unshift({ type: 'confirmTrade', offerId: o.id, with: yes[0] });
-    } else if (o.to.some((t) => o.responses[t] === undefined)) {
-      return null;
-    }
-  }
+  const mine = state.offers.filter((o) => o.from === seat); // (accepted ones and waiting are handled by settleOffers)
 
   const hand = me.hand;
   for (const goal of goals) if (canAfford(hand, goal.stepCost)) out.push(goal.step);
 
-  // Not affordable: trade toward the best goal that trading can reach.
+  // Not affordable: ask the people at the table first (once a turn), then trade with the bank toward the best goal it can reach.
+  const human = top && !canAfford(hand, top.stepCost) ? offerToHumans(state, seat, top.stepCost, opts) : null;
+  if (human) out.push(human);
   const trade = top ? goals.map((x) => bankTradeToward(state, seat, x.stepCost)).find((x) => x) : null;
   if (trade) out.push(trade);
 
@@ -649,12 +747,12 @@ export function chooseBotCommand(state: GameState, seat: number, level: BotLevel
 }
 
 /** First seat in `bots` (seat -> level) that has something to do, with its command. */
-export function nextBotMove(state: GameState, bots: ReadonlyMap<number, BotLevel>, rng: Rng): { seat: number; command: Command } | null {
+export function nextBotMove(state: GameState, bots: ReadonlyMap<number, BotLevel>, rng: Rng, extra: BotOptions = {}): { seat: number; command: Command } | null {
   const botSeats = [...bots.keys()];
   // Discards and answers first, then the seat whose turn it is.
   const order = [...botSeats].sort((a, b) => Number(a === state.current) - Number(b === state.current));
   for (const seat of order) {
-    const command = chooseBotCommand(state, seat, bots.get(seat)!, rng, { botSeats });
+    const command = chooseBotCommand(state, seat, bots.get(seat)!, rng, { botSeats, ...extra });
     if (command) return { seat, command };
   }
   return null;

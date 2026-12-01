@@ -24,10 +24,10 @@ describe('advanced rules in rooms', () => {
     await assert.rejects(rooms.command(host.code, host.token, { type: 'admin.setRules', rules: { options: { 'base.cost.city.ore': 10 } } }), /between 0 and 9/);
   });
 
-  test('computer players are refused once advanced numbers are set', async () => {
+  test('computer players may join a room with advanced numbers', async () => {
     const rooms = new Rooms(new SqliteStore(':memory:'));
     const host = await rooms.create('Adv', 'Ann');
     await rooms.setRules(host.code, host.token, { options: { 'base.bank': 30 } });
-    await assert.rejects(rooms.addBot(host.code, host.token, 'easy'), /only know the base game/);
+    await rooms.addBot(host.code, host.token, 'easy');
   });
 });

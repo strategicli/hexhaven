@@ -11,6 +11,7 @@ import { advanceSetup, canAfford, costOf, refreshLongestRoad, useFreeRoad, victo
 import { SCENARIOS } from '../../scenarios/index.ts';
 import { RESOURCES, TERRAIN_RESOURCE, type Board, type Command, type GameEvent, type GameState, type Hand, type Resource } from '../../types.ts';
 import { dropPending, fail, myPending, needFree, ok, opt, type RulesModule } from '../api.ts';
+import { seaBot } from './bot.ts';
 import { generateIslandMap, portsToBoard, type SeaPlan } from './generator.ts';
 import { cfgOf, edgeHexes, homeIslandIndexes, isLandTerrain, islandsOf, knownLand, seaOf, terrainAt, type SeaCfg, type SeaState } from './geometry.ts';
 import { shipCost, shipLimit, moveTargets, movable, onHomeIsland, setupRoadSpots, setupShipSpots, shipConnects, shipCount, shipSide, shipSpots } from './ships.ts';
@@ -48,7 +49,7 @@ function withDefaults(board: Board, rng: () => number): Board {
 // ---- helpers ----------------------------------------------------------------
 
 /** SEA-35: the island a new settlement on `vertex` would claim (lowest tile id among unclaimed non-home islands it touches), or null. */
-function claimableIsland(state: GameState, vertex: string): string[] | null {
+export function claimableIsland(state: GameState, vertex: string): string[] | null {
   const { list, of } = islandsOf(state.board.hexes);
   const home = homeIslandIndexes(state.board);
   const claimed = seaOf(state).claimed;
@@ -105,6 +106,7 @@ export const sea: RulesModule = {
   name: 'Open Seas',
   blurb: 'Ships, sea and gold tiles, and islands to discover.',
   group: 'expansion',
+  bot: seaBot,
   options: {
     fog: { label: 'Hidden tiles: some sea tiles are face down until a ship or road reaches them', default: false },
     setupShip: { label: 'Your second starting road may be a ship', default: true },

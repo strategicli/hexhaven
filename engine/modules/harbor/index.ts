@@ -3,6 +3,7 @@
 // only by the event `harbor.master` (emitted by afterCommand when the right holder changes).
 
 import { opt, type RulesModule } from '../api.ts';
+import { harborBot } from './bot.ts';
 import type { GameState } from '../../types.ts';
 
 export const MASTER_VP = 2;
@@ -44,6 +45,7 @@ export const harbor: RulesModule = {
     masterVp: { label: "Points for the Harbor Master", default: 2, min: 0, max: 9, adv: true, group: "Harbor Master" },
     minPoints: { label: "Harbor points needed to hold the title", default: 3, min: 1, max: 30, adv: true, group: "Harbor Master" },
   },
+  bot: harborBot,
 
   init(s) {
     s.ext.harbor = { holder: null };

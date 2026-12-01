@@ -3,6 +3,7 @@
 
 import type { GameEvent } from '../../types.ts';
 import { fail, type RulesModule } from '../api.ts';
+import { consolationBot } from './bot.ts';
 import { bankResources, gotFromRoll, owedGold, pickApply, pickDecide, pickLegal, waitsForEarlierStage, sinkPicks } from './pick.ts';
 
 const AQUEDUCT = /^knights\.aqueduct/; // CON-4: the aqueduct pick wins (workstream B names its prompt)
@@ -12,6 +13,7 @@ export const consolation: RulesModule = {
   name: 'Consolation Prize',
   blurb: 'If a roll gives you nothing, take one resource of your choice.',
   group: 'catchup',
+  bot: consolationBot,
 
   init(s) {
     s.ext.consolation = { total: 0, got: {} };

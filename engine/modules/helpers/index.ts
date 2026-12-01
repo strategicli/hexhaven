@@ -9,6 +9,7 @@ import { handTotal, legalRoadSpots, pieceCount, limits, refreshLongestRoad, robb
 import { shuffle } from '../../rng.ts';
 import { RESOURCES, type Command, type GameEvent, type GameState, type Hand, type Pending } from '../../types.ts';
 import { fail, isOn, myPending, needFree, ok, opt, type RulesModule } from '../api.ts';
+import { helpersBot } from './bot.ts';
 import { shipLimit, movable, moveTargets, shipCount, shipSpots } from '../sea/ships.ts';
 import { pirateVictims } from '../sea/index.ts';
 import type { Rng } from '../../rng.ts';
@@ -221,6 +222,7 @@ export const helpers: RulesModule = {
     lead: { label: "Helpers stop when you lead the best opponent by this many points", default: 2, min: 1, max: 9, adv: true, group: "Helping Hands" },
     display: { label: "Helpers face up to swap for", default: 3, min: 0, max: 4, adv: true, lock: true, group: "Helping Hands" },
   },
+  bot: helpersBot,
 
   board: (board, { rng }) => ({ ...board, ext: { ...board.ext, helpers: { order: shuffle(rng, HELPER_IDS) } } }), // HLP-1
 

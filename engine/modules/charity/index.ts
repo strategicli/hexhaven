@@ -6,6 +6,7 @@ import { victoryPoints } from '../../rules.ts';
 import type { GameEvent } from '../../types.ts';
 import { addCoins, coinsOn } from '../coins.ts';
 import { fail, opt, type RulesModule } from '../api.ts';
+import { charityBot } from './bot.ts';
 import { bankResources, gotFromRoll, owedGold, pickApply, pickDecide, pickLegal, waitsForEarlierStage, sinkPicks } from '../consolation/pick.ts';
 
 export const charity: RulesModule = {
@@ -17,6 +18,7 @@ export const charity: RulesModule = {
     tieNothing: { label: 'When everyone is tied for fewest points, nobody gets the coin (off: everyone does)', default: true },
     coins: { label: "Gold coins the underdog receives", default: 1, min: 1, max: 9, adv: true, group: "Underdog Coin" },
   },
+  bot: charityBot,
 
   init(s) {
     s.ext.charity = { total: 0, got: {} };

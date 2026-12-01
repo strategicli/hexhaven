@@ -99,4 +99,37 @@ describe('bots', () => {
     const cmd = chooseBotCommand(state, 1, 'hard', rng);
     assert.equal(cmd?.type === 'respondTrade' && cmd.response, 'decline');
   });
+
+  test('medium and hard offer one trade to a person, wait, confirm a yes, and withdraw after the timeout', () => {
+    for (const level of ['medium', 'hard'] as const) {
+      const rng = makeRng(4);
+      let state = start(3, 5);
+      const admin = { kind: 'admin', seat: 0 } as const;
+      const run = (actor: Parameters<typeof decide>[1], cmd: Parameters<typeof decide>[2]) => {
+        const res = decide(state, actor, cmd, rng);
+        assert.ok(res.ok, JSON.stringify(res));
+        for (const e of res.events) state = apply(state, e);
+      };
+      while (state.phase === 'setup') run({ kind: 'seat', seat: state.current }, legalCommands(state, state.current)[0]);
+      run(admin, { type: 'admin.forceDice', dice: [2, 3] });
+      run({ kind: 'seat', seat: 0 }, { type: 'roll' });
+      // The bot (seat 0) is one ore short of a city and holds a spare brick; the person (seat 1) holds ore.
+      run(admin, { type: 'admin.setHand', seat: 0, hand: { brick: 1, lumber: 0, wool: 0, grain: 2, ore: 2 } });
+      run(admin, { type: 'admin.setHand', seat: 1, hand: { brick: 0, lumber: 0, wool: 0, grain: 0, ore: 2 } });
+      const opts = { botSeats: [0], humanSeats: [1], offerHumans: true };
+      assert.notEqual(chooseBotCommand(state, 0, level, rng, { ...opts, offerHumans: false })?.type, 'offerTrade'); // option off: no offer
+      const offer = chooseBotCommand(state, 0, level, rng, opts);
+      assert.deepEqual(offer, { type: 'offerTrade', give: { brick: 1 }, want: { ore: 1 }, to: [1] });
+      run({ kind: 'seat', seat: 0 }, offer!);
+      const id = state.offers[0].id;
+      assert.equal(chooseBotCommand(state, 0, level, rng, opts), null); // waits for the person
+      run({ kind: 'seat', seat: 1 }, { type: 'respondTrade', offerId: id, response: 'accept' });
+      assert.deepEqual(chooseBotCommand(state, 0, level, rng, opts), { type: 'confirmTrade', offerId: id, with: 1 });
+      // Back to waiting, then the timeout: it withdraws, and never offers a second time this turn.
+      state = { ...state, offers: [{ ...state.offers[0], responses: {} }] };
+      assert.deepEqual(chooseBotCommand(state, 0, level, rng, { ...opts, expired: new Set([id]) }), { type: 'cancelTrade', offerId: id });
+      run({ kind: 'seat', seat: 0 }, { type: 'cancelTrade', offerId: id });
+      assert.notEqual(chooseBotCommand(state, 0, level, rng, { ...opts, offered: new Set([0]) })?.type, 'offerTrade');
+    }
+  });
 });

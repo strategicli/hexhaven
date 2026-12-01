@@ -5,6 +5,7 @@
 // river side during the main game (free Road Building roads stay allowed, RIV edge case).
 
 import type { RulesModule } from '../api.ts';
+import { riverBot } from './bot.ts';
 import { fail, myPending, needFree, ok, opt } from '../api.ts';
 import { addCoins, coins } from '../coins.ts';
 import { hexNeighbors, hexId } from '../../board.ts';
@@ -130,6 +131,7 @@ export const river: RulesModule = {
     richestVp: { label: "Points for the richest player", default: 1, min: 0, max: 9, adv: true, group: "Gold River" },
     poorestPenalty: { label: "Points lost by the poorest player (official 2; the old rule took 1)", default: 2, legacy: 1, min: 0, max: 9, adv: true, group: "Gold River" },
   },
+  bot: riverBot,
 
   board(board, { rng }) {
     if (board.ext?.river?.edges) return board; // a scenario drew its own river

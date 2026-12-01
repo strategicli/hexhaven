@@ -10,15 +10,15 @@ import { Toasts, toastsFor, type Toast } from './Toasts.tsx';
 import { Err, useRun } from './util.tsx';
 import { RoomSettings } from './RoomSettings.tsx';
 
-/** Pause between computer moves, so each placement, roll and turn can be seen (0.6 to 1 s). */
-export type Speed = 'normal' | 'fast' | 'instant';
-const SPEED_LABEL: Record<Speed, string> = { normal: 'Normal', fast: 'Fast', instant: 'Instant' };
-const NEXT_SPEED: Record<Speed, Speed> = { normal: 'fast', fast: 'instant', instant: 'normal' };
+/** Pause between computer moves, so each placement, roll and turn can be seen (0.3 s to 2.5 s; Instant has none). */
+export type Speed = 'slowest' | 'slow' | 'normal' | 'fast' | 'instant';
+const SPEED_LABEL: Record<Speed, string> = { slowest: 'Slowest', slow: 'Slow', normal: 'Normal', fast: 'Fast', instant: 'Instant' };
+const NEXT_SPEED: Record<Speed, Speed> = { slowest: 'slow', slow: 'normal', normal: 'fast', fast: 'instant', instant: 'slowest' };
 /** Pause between computer moves in ms (a roll waits twice as long so the dice and total can be read). */
-const STEP_MS: Record<Speed, number> = { normal: 750, fast: 300, instant: 0 };
+const STEP_MS: Record<Speed, number> = { slowest: 2500, slow: 1500, normal: 750, fast: 300, instant: 0 };
 const readSpeed = (): Speed | null => {
   const v = localStorage.getItem('hh:botSpeed');
-  return v === 'normal' || v === 'fast' || v === 'instant' ? v : null;
+  return v === 'slowest' || v === 'slow' || v === 'normal' || v === 'fast' || v === 'instant' ? v : null;
 };
 
 /**
@@ -70,7 +70,7 @@ function useReplay(room: RoomView | null, speed: Speed): { view: RoomView | null
     const who = (seat: number | null) => room.seats.find((x) => x.seat === seat)?.name ?? 'The computer';
     const botCount = steps.filter((x) => x.bot).length;
     const base = STEP_MS[speedRef.current];
-    const delay = Math.max(Math.min(base, 250), Math.min(base, (base * 21) / botCount)); // a very long computer turn speeds up
+    const delay = base >= 1500 ? base : Math.max(Math.min(base, 250), Math.min(base, (base * 21) / botCount)); // a very long computer turn speeds up (the slow settings keep their pace)
     const part = (i: number): RoomView => ({ ...room, state: steps[i].state, log: room.log.filter((l) => l.seq <= steps[i].seq) });
     // My own move (and anything before the first computer move) shows at once.
     let i = 0;
@@ -371,7 +371,7 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
       )}
       <BoardPreview room={room} code={code} isAdmin={isAdmin} onChanged={refresh} />
       <RoomSettings room={room} code={code} isAdmin={isAdmin} onChanged={refresh} />
-      {isAdmin && !full && !room.rules.modules?.length && (
+      {isAdmin && !full && (
         <div class="box" data-testid="add-bot">
           <h3><Icon name="robot" /> Add computer player</h3>
           <div class="row">
@@ -391,7 +391,7 @@ function Lobby(props: { room: RoomView; code: string; mySeat: number | null; isA
         </button>
       )}
       {isAdmin && <Err text={startErr} />}
-      {isAdmin && room.seats.length < 3 && <p class="muted small">You need 3 to 6 players. {room.rules.modules?.length ? 'Share the invite link (extra rule sets are for people only).' : 'Add a computer player or share the invite link.'}</p>}
+      {isAdmin && room.seats.length < 3 && <p class="muted small">You need 3 to 6 players. Add a computer player or share the invite link.</p>}
       {!isAdmin && <p class="muted small">The host will start the game.</p>}
     </main>
   );
