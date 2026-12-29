@@ -26,6 +26,36 @@ export function shuffle<T>(rng: Rng, items: readonly T[]): T[] {
   return out;
 }
 
+/**
+ * Numbers straight from the system's secure random source (Web Crypto: every browser and Node).
+ * No seed, so nothing a player sees lets them work out another draw. Never falls back to
+ * Math.random: a guessable stream gives away every hidden card.
+ */
+export function secureRng(): Rng {
+  const c = (globalThis as { crypto?: { getRandomValues(a: Uint32Array): Uint32Array } }).crypto;
+  if (!c || typeof c.getRandomValues !== 'function') throw new Error('No secure random source on this system');
+  const buf = new Uint32Array(16);
+  let used = buf.length;
+  return () => {
+    if (used === buf.length) {
+      c.getRandomValues(buf);
+      used = 0;
+    }
+    return buf[used++] / 4294967296;
+  };
+}
+
+/**
+ * Shuffle something players must not see (a deck, a bag). The board stream `rng` is public
+ * (it follows from the board seeds), so it is always drawn from, to keep the visible layout
+ * of later rule sets in step, and when `secret` is given the result is shuffled again from it.
+ */
+export function hiddenShuffle<T>(ctx: { rng: Rng; secret?: Rng }, items: readonly T[]): T[] {
+  const laid = shuffle(ctx.rng, items);
+  return ctx.secret ? shuffle(ctx.secret, laid) : laid;
+}
+
+/** A fresh 32-bit number from the secure source (board seeds, which are public once chosen). */
 export function randomSeed(): number {
-  return (Math.random() * 2 ** 32) >>> 0;
+  return Math.floor(secureRng()() * 4294967296);
 }

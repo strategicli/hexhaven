@@ -7,7 +7,7 @@ import type { RulesModule } from '../api.ts';
 import { fishBot } from './bot.ts';
 import { fail, isOn, needFree, ok, opt } from '../api.ts';
 import { buildGraph, hexCenter, hexCornerKeys, hexId, hexNeighbors } from '../../board.ts';
-import { shuffle, type Rng } from '../../rng.ts';
+import { hiddenShuffle, shuffle, type Rng } from '../../rng.ts';
 import { handTotal, legalRoadSpots, pieceCount, limits, victoryPoints } from '../../rules.ts';
 import { DEV_CARDS, RESOURCES } from '../../types.ts';
 import type { Board, Command, GameEvent, GameState, HouseRules, Hex, ModCommand, Pending, Resource } from '../../types.ts';
@@ -153,7 +153,8 @@ export const fish: RulesModule = {
   bot: fishBot,
 
   // ---- setup (FSH-1 .. FSH-4) ----
-  board(board, { rng, players, rules }) {
+  board(board, ctx) {
+    const { rng, players, rules } = ctx;
     const maxGrounds = players >= 5 ? 8 : 6;
     let hexes = board.hexes;
     let graph = { vertices: board.vertices, edges: board.edges };
@@ -215,7 +216,7 @@ export const fish: RulesModule = {
       ...board,
       ...graph,
       hexes,
-      ext: { ...board.ext, fish: { grounds, lake: desert?.id ?? null, lakeNumbers: desert ? LAKE_NUMBERS : [], bag: shuffle(rng, bagOf(rules)) } },
+      ext: { ...board.ext, fish: { grounds, lake: desert?.id ?? null, lakeNumbers: desert ? LAKE_NUMBERS : [], bag: hiddenShuffle(ctx, bagOf(rules)) } },
     };
   },
 

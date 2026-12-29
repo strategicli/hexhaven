@@ -6,7 +6,7 @@
 // and Juno also guards against the pirate.
 
 import { handTotal, legalRoadSpots, pieceCount, limits, refreshLongestRoad, robberVictims, victoryPoints } from '../../rules.ts';
-import { shuffle } from '../../rng.ts';
+import { hiddenShuffle } from '../../rng.ts';
 import { RESOURCES, type Command, type GameEvent, type GameState, type Hand, type Pending } from '../../types.ts';
 import { fail, isOn, myPending, needFree, ok, opt, type RulesModule } from '../api.ts';
 import { helpersBot } from './bot.ts';
@@ -224,7 +224,7 @@ export const helpers: RulesModule = {
   },
   bot: helpersBot,
 
-  board: (board, { rng }) => ({ ...board, ext: { ...board.ext, helpers: { order: shuffle(rng, HELPER_IDS) } } }), // HLP-1
+  board: (board, ctx) => ({ ...board, ext: { ...board.ext, helpers: { order: hiddenShuffle(ctx, HELPER_IDS) } } }), // HLP-1
 
   init(s) {
     const n = s.players.length;
