@@ -9,7 +9,7 @@
 // can read dice.extra.eventDeck.r.
 
 import { handTotal, pieceCount, limits, victoryPoints } from '../../rules.ts';
-import { shuffle } from '../../rng.ts';
+import { hiddenShuffle, shuffle } from '../../rng.ts';
 import { RESOURCES, type Command, type GameEvent, type GameState } from '../../types.ts';
 import { fail, myPending, ok, type RulesModule } from '../api.ts';
 import { eventDeckBot } from './bot.ts';
@@ -119,7 +119,7 @@ export const eventDeck: RulesModule = {
   ),
   bot: eventDeckBot,
 
-  board: (board, { rng, rules }) => ({ ...board, ext: { ...board.ext, eventDeck: { order: shuffle(rng, deckCodes(rules.options)) } } }), // FOR-1
+  board: (board, ctx) => ({ ...board, ext: { ...board.ext, eventDeck: { order: hiddenShuffle(ctx, deckCodes(ctx.rules.options)) } } }), // FOR-1
 
   init(s) {
     s.ext.eventDeck = { order: [...(s.board.ext?.eventDeck?.order ?? deckCodes(s.rules.options))], idx: 0, last: null, tremor: false, market: false } satisfies Deck;

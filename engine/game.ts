@@ -8,7 +8,7 @@
 // and stored in the event, so a saved or exported log replays identically forever.
 
 import { generateBaseBoard } from './board.ts';
-import { makeRng, randInt, randomSeed, type Rng } from './rng.ts';
+import { makeRng, randInt, randomSeed, secureRng, type Rng } from './rng.ts';
 import {
   BANK_PER_RESOURCE,
   SEA,
@@ -161,7 +161,10 @@ export function createGameEvent(opts: NewGameOptions): GameEvent {
   let board = scenario ? boardFromScenario(scenario) : generateBaseBoard(seed, { balancedSixEight: rules.balancedSixEight, seeds: fixed, big: isBig(count), classicHarbors: rules.classicHarbors56 });
   // Module boards use their own stream so the base layout for a seed never changes.
   const rng = makeRng((seed ^ 0x9e3779b9) >>> 0);
-  for (const m of on) if (m.board) board = m.board(board, { rules, rng, players: opts.players.length });
+  // That stream follows from the board seeds, which every browser has. So hidden orders (decks, the fish bag)
+  // are shuffled from the secure source instead, unless an explicit seed (tests, scripts) asks for a repeatable game.
+  const secret = opts.seed === undefined ? secureRng() : undefined;
+  for (const m of on) if (m.board) board = m.board(board, { rules, rng, secret, players: opts.players.length });
   return {
     type: 'gameCreated',
     board,
@@ -176,7 +179,7 @@ export function decide(
   state: GameState,
   actor: Actor,
   command: Command | AdminCommand,
-  rng: Rng = makeRng(randomSeed()),
+  rng: Rng = secureRng(), // dice and card draws: no seed to search
 ): DecideResult {
   const bad = junk(command);
   if (bad) return { ok: false, error: bad };

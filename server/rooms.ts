@@ -21,8 +21,8 @@ import {
   type Command,
   type GameEvent,
   type GameState,
-  makeRng,
   randomSeed,
+  secureRng,
   sanitizeRoomRules,
   type HouseRules,
 } from '../engine/index.ts';
@@ -305,7 +305,7 @@ export class Rooms {
   async runBots(code: string): Promise<number> {
     let r = await this.load(code);
     if (!r.seats.some((s) => s.bot) || !r.seats.some((s) => !s.bot)) return 0; // no computers, or no person to hand the turn to
-    const rng = makeRng(randomSeed());
+    const rng = secureRng(); // computer players roll dice and draw cards too
     let moves = 0;
     let conflicts = 0;
     // `r` is the shared cached room object and this loop mutates it (events, state, log, version) across

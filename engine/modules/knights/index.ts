@@ -4,7 +4,7 @@
 import type { Command, DecideResult, GameEvent, GameState, Hand, ModPending } from '../../types.ts';
 import { RESOURCES, TERRAIN_RESOURCE } from '../../types.ts';
 import { canAfford, costOf, discardLimit, handTotal } from '../../rules.ts';
-import { shuffle } from '../../rng.ts';
+import { hiddenShuffle } from '../../rng.ts';
 import { fail, isOn, needFree, ok, opt, optionValue, type RulesModule } from '../api.ts';
 import { CARDS, deckList } from './progress.ts';
 import { randInt } from '../../rng.ts';
@@ -145,9 +145,10 @@ export const knights: RulesModule = {
   cards: { paper: 12, cloth: 12, coin: 12 },
 
   // KNT-2: shuffle the three progress decks at board time.
-  board(board, { rules, rng, players }) {
+  board(board, ctx) {
+    const { rules, players } = ctx;
     const noAlchemy = rules.modules?.includes('eventDeck') ?? false;
-    const deckOrder = Object.fromEntries(TRACKS.map((t) => [t, shuffle(rng, deckList(t, noAlchemy, players >= 5 && optionValue(rules, 'knights.bigDeck') === true, rules.options))]));
+    const deckOrder = Object.fromEntries(TRACKS.map((t) => [t, hiddenShuffle(ctx, deckList(t, noAlchemy, players >= 5 && optionValue(rules, 'knights.bigDeck') === true, rules.options))]));
     return { ...board, ext: { ...board.ext, knights: { deckOrder } } };
   },
 

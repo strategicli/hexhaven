@@ -65,8 +65,8 @@ export interface RulesModule {
   bot?: ModuleBot;
 
   // ---- setup ----
-  /** Called once at game creation, in module order, after the base or scenario board is made. Return the (possibly replaced) board. Put static data in board.ext[id]. Must use only `rng` for randomness. */
-  board?(board: Board, ctx: { rules: HouseRules; rng: Rng; players: number }): Board;
+  /** Called once at game creation, in module order, after the base or scenario board is made. Return the (possibly replaced) board. Put static data in board.ext[id]. Must use only `rng` for randomness, and hiddenShuffle(ctx, ...) for anything players must not see: `rng` follows from the public board seeds. */
+  board?(board: Board, ctx: { rules: HouseRules; rng: Rng; players: number; secret?: Rng }): Board;
   /** Called when gameCreated is applied, after the base state exists. Set s.ext[id]. Pure. */
   init?(s: GameState): void;
 
